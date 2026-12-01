@@ -4,6 +4,7 @@ import { NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/auth';
 import { resolveStorageFilePath } from '@/lib/storage';
 import { isUuid } from '@/lib/validation';
+import { canReadSensitiveComplaints } from '@/lib/complaint-access';
 
 const CONTENT_TYPES: Record<string, string> = {
   png: 'image/png',
@@ -20,8 +21,11 @@ export async function GET(
   { params }: { params: Promise<{ path: string[] }> }
 ) {
   try {
-    const { response } = await requireAdmin(req);
+    const { user, response } = await requireAdmin(req);
     if (response) return response;
+    if (!user || !canReadSensitiveComplaints(user)) {
+      return NextResponse.json({ error: '无权限查看投诉证据' }, { status: 403 });
+    }
 
     const { path: segments } = await params;
     if (!segments || segments.length !== 2 || segments[0] !== 'complaints') {

@@ -6,8 +6,10 @@ import { useWorkbenchUser } from "@/components/auth/WorkbenchAuthContext";
 import { Megaphone, Search, AlertTriangle, CheckCircle2, Clock, Image as ImageIcon, ExternalLink, X, Trash2, ChevronLeft, ChevronRight, User, Loader2, ShieldCheck } from "lucide-react";
 import { useToast } from "@/hooks/useToast";
 import { useEscapeKey } from "@/hooks/useEscapeKey";
+import { useModalA11y } from "@/hooks/useModalA11y";
 import { useDebounce } from "@/hooks/useDebounce";
 import { fetchWithTimeout } from "@/lib/fetch";
+import { canDeleteComplaints, canWriteComplaints } from "@/lib/complaint-access";
 
 interface Complaint {
   id: string;
@@ -49,7 +51,8 @@ interface AuditLog {
 export default function ComplaintsPage() {
   const { toast, confirm } = useToast();
   const user = useWorkbenchUser();
-  const userRole = user.role ?? null;
+  const canWrite = canWriteComplaints(user);
+  const canDelete = canDeleteComplaints(user);
   const [complaints, setComplaints] = useState<Complaint[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -93,6 +96,10 @@ export default function ComplaintsPage() {
 
   useEscapeKey(() => setSelectedImageUrls([]), selectedImageUrls.length > 0);
   useEscapeKey(() => setActiveReviewId(null), !!activeReviewId);
+  const imageDialogRef = useRef<HTMLDivElement>(null);
+  const reviewDialogRef = useRef<HTMLDivElement>(null);
+  useModalA11y(selectedImageUrls.length > 0, imageDialogRef);
+  useModalA11y(!!activeReviewId, reviewDialogRef);
 
   // 服务端分页
   const [page, setPage] = useState(1);
@@ -366,7 +373,7 @@ export default function ComplaintsPage() {
                              <ExternalLink className="w-3.5 h-3.5 opacity-60" />
                              进入审核
                           </button>
-                          {userRole === 'SUPER_ADMIN' && (
+                          {canDelete && (
                             <button
                               onClick={() => handleDelete(complaint)}
                               disabled={deletingId === complaint.id}
@@ -436,6 +443,8 @@ export default function ComplaintsPage() {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             className="fixed inset-0 z-[110] flex items-center justify-center p-6 bg-slate-900/80 backdrop-blur-sm"
+            ref={imageDialogRef}
+            tabIndex={-1}
             role="dialog"
             aria-modal="true"
             aria-label="证据图片预览"
@@ -492,6 +501,8 @@ export default function ComplaintsPage() {
                initial={{ opacity: 0, scale: 0.98, y: 10 }}
                animate={{ opacity: 1, scale: 1, y: 0 }}
                exit={{ opacity: 0, scale: 0.98, y: 10 }}
+               ref={reviewDialogRef}
+               tabIndex={-1}
                role="dialog"
                aria-modal="true"
                aria-labelledby="complaint-review-title"
@@ -621,12 +632,13 @@ export default function ComplaintsPage() {
                      className="w-full bg-slate-50 border border-slate-100 rounded-2xl p-4 text-[13px] outline-none focus:bg-white focus:border-slate-300 transition-all font-medium h-28 resize-none placeholder:text-slate-300" 
                      placeholder="请填写详细的调查结果及处理记录，以便后续复盘..."
                      value={reviewNote}
+                     disabled={!canWrite || isUpdating}
                      onChange={e => setReviewNote(e.target.value)}
                    />
                  </div>
                  
                  <div className="flex flex-col gap-3 pt-2">
-                    {activeComplaint.status !== 'RESOLVED' && activeComplaint.status !== 'REJECTED' && (
+                    {canWrite && activeComplaint.status !== 'RESOLVED' && activeComplaint.status !== 'REJECTED' && (
                       <>
                         <button 
                           onClick={() => handleStatusUpdate('INVESTIGATING')} 

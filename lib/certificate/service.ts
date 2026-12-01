@@ -176,11 +176,21 @@ function buildAuthScope(companyName: string, scopeText: string): string {
   return `${companyName.replace(/\s*\|\s*/g, " ").trim()} | ${scopeText} | ${COMPANY_FULL_NAME}`;
 }
 
-async function generateCertNumber(): Promise<string> {
+type Db = typeof sql | TransactionSql;
+
+async function inTransaction<T>(
+  db: Db,
+  run: (tx: TransactionSql) => Promise<T>,
+): Promise<T> {
+  if (db === sql) return (await sql.begin(run)) as T;
+  return run(db as TransactionSql);
+}
+
+async function generateCertNumber(db: Db): Promise<string> {
   for (let attempt = 0; attempt < 6; attempt += 1) {
     const number = `BAVP-${new Date().getFullYear()}-${crypto.randomUUID().replace(/-/g, "").slice(0, 8).toUpperCase()}`;
     const rows =
-      await sql`SELECT id FROM certificates WHERE cert_number = ${number} LIMIT 1`;
+      await db`SELECT id FROM certificates WHERE cert_number = ${number} LIMIT 1`;
     if (rows.length === 0) return number;
   }
   fail("CERT_NUMBER_FAILED", "无法生成唯一证书编号", 500);
@@ -421,8 +431,11 @@ export async function listCertificates(options: {
   };
 }
 
-async function getCertificateRow(id: string): Promise<Record<string, unknown>> {
-  const rows = await sql`
+async function getCertificateRow(
+  id: string,
+  db: Db = sql,
+): Promise<Record<string, unknown>> {
+  const rows = await db`
     SELECT c.*, d.company_name, d.phone, p.full_name AS auditor_name
     FROM certificates c
     LEFT JOIN dealers d ON c.dealer_id = d.id
@@ -490,6 +503,7 @@ export async function createCertificate(options: {
   draft: CertificateDraft;
   issue: boolean;
   request?: Request;
+  tx?: TransactionSql;
 }): Promise<CertificateListItem> {
   requireCapability(
     options.actor,
@@ -497,7 +511,7 @@ export async function createCertificate(options: {
   );
   const draft = parseDraft(options.draft);
   const certId = crypto.randomUUID();
-  const certNumber = await generateCertNumber();
+  const certNumber = await generateCertNumber(options.tx ?? sql);
   const variant: CertificateVariant = options.issue ? "ISSUED" : "PREVIEW";
   const renderInput = {
     certNumber,
@@ -525,7 +539,7 @@ export async function createCertificate(options: {
   }
 
   try {
-    await sql.begin(async (tx) => {
+    await inTransaction(options.tx ?? sql, async (tx) => {
       const dealerId = await getOrCreateDealer(tx, draft.phone, draft.shopName);
       await tx`
         INSERT INTO certificates (
@@ -551,7 +565,7 @@ export async function createCertificate(options: {
               certificate_id, format, variant, storage_key, sha256, byte_size,
               width, height, template_version, template_sha256, seal_sha256, source, created_by
             ) VALUES (
-              ${certId}, ${item.storageKey.endsWith("/pdf") ? "pdf" : "png"},
+              ${certId}, ${item.format},
               'ISSUED', ${item.storageKey}, ${item.sha256}, ${item.byteSize},
               ${item.width}, ${item.height}, ${CERTIFICATE_TEMPLATE_VERSION},
               ${item.templateSha256}, ${item.sealSha256}, 'issue', ${options.actor.profileId}
@@ -589,7 +603,11 @@ export async function createCertificate(options: {
     throw error;
   }
 
-  return mapCertificate(await getCertificateRow(certId), options.actor, true);
+  return mapCertificate(
+    await getCertificateRow(certId, options.tx ?? sql),
+    options.actor,
+    true,
+  );
 }
 
 export async function updatePendingCertificate(options: {
@@ -597,10 +615,11 @@ export async function updatePendingCertificate(options: {
   id: string;
   draft: CertificateDraft;
   request?: Request;
+  tx?: TransactionSql;
 }): Promise<CertificateListItem> {
   requireCapability(options.actor, "ba.certificates.update");
   if (!isUuid(options.id)) fail("INVALID_ID", "证书 ID 无效");
-  const row = await getCertificateRow(options.id);
+  const row = await getCertificateRow(options.id, options.tx ?? sql);
   if (String(row.status) !== "PENDING")
     fail("INVALID_STATE", "仅待审核证书可编辑");
   if (
@@ -624,9 +643,9 @@ export async function updatePendingCertificate(options: {
         : draft.sealImage
       : existingSealUrl;
 
-  await sql.begin(async (tx) => {
+  await inTransaction(options.tx ?? sql, async (tx) => {
     const dealerId = await getOrCreateDealer(tx, draft.phone, draft.shopName);
-    await tx`
+    const updated = await tx`
       UPDATE certificates
       SET dealer_id = ${dealerId},
           auth_scope = ${buildAuthScope(draft.companyName, draft.scopeText)},
@@ -635,7 +654,9 @@ export async function updatePendingCertificate(options: {
           seal_url = ${nextSealUrl},
           updated_at = NOW()
       WHERE id = ${options.id} AND status = 'PENDING' AND deleted_at IS NULL
+      RETURNING id
     `;
+    if (updated.length === 0) fail("INVALID_STATE", "证书状态已变化，请刷新后重试", 409);
     if (dealerId !== previousDealerId) {
       await tx`
         DELETE FROM dealers d
@@ -664,7 +685,7 @@ export async function updatePendingCertificate(options: {
     });
   });
   return mapCertificate(
-    await getCertificateRow(options.id),
+    await getCertificateRow(options.id, options.tx ?? sql),
     options.actor,
     true,
   );
@@ -675,10 +696,11 @@ export async function issuePendingCertificate(options: {
   id: string;
   draft?: CertificateDraft;
   request?: Request;
+  tx?: TransactionSql;
 }): Promise<CertificateListItem> {
   requireCapability(options.actor, "ba.certificates.issue");
   if (!isUuid(options.id)) fail("INVALID_ID", "证书 ID 无效");
-  const row = await getCertificateRow(options.id);
+  const row = await getCertificateRow(options.id, options.tx ?? sql);
   if (String(row.status) !== "PENDING")
     fail("INVALID_STATE", "该证书不是待审核状态");
 
@@ -737,7 +759,7 @@ export async function issuePendingCertificate(options: {
   const previousDealerId = String(row.dealer_id);
 
   try {
-    await sql.begin(async (tx) => {
+    await inTransaction(options.tx ?? sql, async (tx) => {
       const dealerId = await getOrCreateDealer(tx, draft.phone, draft.shopName);
       const updated = await tx`
         UPDATE certificates
@@ -769,7 +791,7 @@ export async function issuePendingCertificate(options: {
             certificate_id, format, variant, storage_key, sha256, byte_size,
             width, height, template_version, template_sha256, seal_sha256, source, created_by
           ) VALUES (
-            ${options.id}, ${item.storageKey.endsWith("/pdf") ? "pdf" : "png"},
+            ${options.id}, ${item.format},
             'ISSUED', ${item.storageKey}, ${item.sha256}, ${item.byteSize},
             ${item.width}, ${item.height}, ${CERTIFICATE_TEMPLATE_VERSION},
             ${item.templateSha256}, ${item.sealSha256}, 'issue', ${options.actor.profileId}
@@ -803,7 +825,7 @@ export async function issuePendingCertificate(options: {
     throw error;
   }
   return mapCertificate(
-    await getCertificateRow(options.id),
+    await getCertificateRow(options.id, options.tx ?? sql),
     options.actor,
     true,
   );
@@ -814,12 +836,12 @@ export async function rejectCertificate(options: {
   id: string;
   reason: string;
   request?: Request;
+  tx?: TransactionSql;
 }): Promise<CertificateListItem> {
   requireCapability(options.actor, "ba.certificates.issue");
   if (!isUuid(options.id)) fail("INVALID_ID", "证书 ID 无效");
   const reason = options.reason.trim().slice(0, 1000);
-  if (!reason) fail("REASON_REQUIRED", "请填写拒绝原因");
-  await sql.begin(async (tx) => {
+  await inTransaction(options.tx ?? sql, async (tx) => {
     const updated = await tx`
       UPDATE certificates
       SET status = 'REJECTED', manager_id = ${options.actor.profileId}, updated_at = NOW()
@@ -840,7 +862,7 @@ export async function rejectCertificate(options: {
     });
   });
   return mapCertificate(
-    await getCertificateRow(options.id),
+    await getCertificateRow(options.id, options.tx ?? sql),
     options.actor,
     true,
   );
@@ -851,12 +873,12 @@ export async function revokeCertificate(options: {
   id: string;
   reason: string;
   request?: Request;
+  tx?: TransactionSql;
 }): Promise<CertificateListItem> {
   requireCapability(options.actor, "ba.certificates.revoke");
   if (!isUuid(options.id)) fail("INVALID_ID", "证书 ID 无效");
   const reason = options.reason.trim().slice(0, 1000);
-  if (!reason) fail("REASON_REQUIRED", "请填写吊销原因");
-  await sql.begin(async (tx) => {
+  await inTransaction(options.tx ?? sql, async (tx) => {
     const updated = await tx`
       UPDATE certificates
       SET status = 'REVOKED', updated_at = NOW()
@@ -878,7 +900,7 @@ export async function revokeCertificate(options: {
     });
   });
   return mapCertificate(
-    await getCertificateRow(options.id),
+    await getCertificateRow(options.id, options.tx ?? sql),
     options.actor,
     true,
   );
@@ -889,10 +911,11 @@ export async function deleteCertificate(options: {
   id: string;
   reason: string;
   request?: Request;
-}): Promise<void> {
+  tx?: TransactionSql;
+}): Promise<string> {
   requireCapability(options.actor, "ba.certificates.delete");
   if (!isUuid(options.id)) fail("INVALID_ID", "证书 ID 无效");
-  await sql.begin(async (tx) => {
+  return inTransaction(options.tx ?? sql, async (tx) => {
     const updated = await tx`
       UPDATE certificates
       SET deleted_at = NOW(), deleted_by = ${options.actor.profileId}, updated_at = NOW()
@@ -916,6 +939,7 @@ export async function deleteCertificate(options: {
       reason: options.reason.trim().slice(0, 1000) || "soft_delete",
       request: options.request,
     });
+    return String(updated[0].cert_number);
   });
 }
 
@@ -940,62 +964,62 @@ export async function previewCertificate(options: {
   return { buffer: result.buffer, contentType: "image/png" };
 }
 
-export async function ensureCertificateArtifact(options: {
+interface EnsureArtifactOptions {
   actor: ResolvedInternalActor;
   id: string;
   format: CertificateFormat;
   request?: Request;
-}): Promise<{ buffer: Buffer; contentType: string; storageKey: string }> {
-  requireCapability(options.actor, "ba.certificates.download");
-  if (!isUuid(options.id)) fail("INVALID_ID", "证书 ID 无效");
+}
 
-  return sql.begin(async (tx) => {
-    await tx`SELECT pg_advisory_xact_lock(hashtext(${`cert-artifact:${options.id}:${options.format}`}))`;
-    const rows = await tx`
-      SELECT c.*, d.company_name, d.phone
-      FROM certificates c
-      LEFT JOIN dealers d ON c.dealer_id = d.id
-      WHERE c.id = ${options.id} AND c.deleted_at IS NULL
-      LIMIT 1
-    `;
-    if (rows.length === 0) fail("NOT_FOUND", "证书不存在", 404);
-    const row = rows[0] as Record<string, unknown>;
-    const status = displayStatus(row);
-    if (status === "PENDING" || status === "REJECTED") {
-      fail("PREVIEW_ONLY", "未签发证书只能预览，不能下载正式证书", 409);
-    }
-    const variant = certificateVariantForStatus(status);
-    const existing = await tx`
-      SELECT storage_key, sha256
-      FROM certificate_artifacts
-      WHERE certificate_id = ${options.id}
-        AND format = ${options.format}
-        AND variant = ${variant}
-      ORDER BY created_at DESC
-      LIMIT 1
-    `;
-    if (existing.length > 0) {
-      const storageKey = String(existing[0].storage_key);
-      const buffer = await readVerifiedArtifact(
-        storageKey,
-        String(existing[0].sha256),
-      );
-      if (buffer) {
-        return {
-          buffer,
-          contentType: contentTypeForFormat(options.format),
-          storageKey,
-        };
-      }
-    }
+interface ArtifactResult {
+  buffer: Buffer;
+  contentType: string;
+  storageKey: string;
+}
 
-    const input = buildRenderInput(row, variant);
-    const artifact = await renderAndStoreArtifact(
-      options.id,
-      input,
-      options.format,
-    );
-    try {
+const artifactInFlight = new Map<string, Promise<ArtifactResult>>();
+
+async function generateCertificateArtifact(
+  options: EnsureArtifactOptions,
+): Promise<ArtifactResult> {
+  const rows = await sql`
+    SELECT c.*, d.company_name, d.phone
+    FROM certificates c
+    LEFT JOIN dealers d ON c.dealer_id = d.id
+    WHERE c.id = ${options.id} AND c.deleted_at IS NULL
+    LIMIT 1
+  `;
+  if (rows.length === 0) fail("NOT_FOUND", "证书不存在", 404);
+  const row = rows[0] as Record<string, unknown>;
+  const status = displayStatus(row);
+  if (status === "PENDING" || status === "REJECTED") {
+    fail("PREVIEW_ONLY", "未签发证书只能预览，不能下载正式证书", 409);
+  }
+  const variant = certificateVariantForStatus(status);
+  const existing = await sql`
+    SELECT storage_key, sha256
+    FROM certificate_artifacts
+    WHERE certificate_id = ${options.id}
+      AND format = ${options.format}
+      AND variant = ${variant}
+    ORDER BY created_at DESC
+    LIMIT 1
+  `;
+  if (existing.length > 0) {
+    const storageKey = String(existing[0].storage_key);
+    const buffer = await readVerifiedArtifact(storageKey, String(existing[0].sha256));
+    if (buffer) {
+      return { buffer, contentType: contentTypeForFormat(options.format), storageKey };
+    }
+  }
+
+  const artifact = await renderAndStoreArtifact(
+    options.id,
+    buildRenderInput(row, variant),
+    options.format,
+  );
+  try {
+    await sql.begin(async (tx) => {
       await tx`
         INSERT INTO certificate_artifacts (
           certificate_id, format, variant, storage_key, sha256, byte_size,
@@ -1034,16 +1058,31 @@ export async function ensureCertificateArtifact(options: {
         after: { variant, format: options.format, sha256: artifact.sha256 },
         request: options.request,
       });
-    } catch (error) {
-      await deleteArtifact(artifact.storageKey);
-      throw error;
-    }
-    return {
-      buffer: artifact.buffer,
-      contentType: contentTypeForFormat(options.format),
-      storageKey: artifact.storageKey,
-    };
+    });
+  } catch (error) {
+    await deleteArtifact(artifact.storageKey);
+    throw error;
+  }
+  return {
+    buffer: artifact.buffer,
+    contentType: contentTypeForFormat(options.format),
+    storageKey: artifact.storageKey,
+  };
+}
+
+export async function ensureCertificateArtifact(
+  options: EnsureArtifactOptions,
+): Promise<ArtifactResult> {
+  requireCapability(options.actor, "ba.certificates.download");
+  if (!isUuid(options.id)) fail("INVALID_ID", "证书 ID 无效");
+  const key = `${options.id}:${options.format}`;
+  const current = artifactInFlight.get(key);
+  if (current) return current;
+  const task = generateCertificateArtifact(options).finally(() => {
+    artifactInFlight.delete(key);
   });
+  artifactInFlight.set(key, task);
+  return task;
 }
 
 export async function backfillCertificateArtifact(
@@ -1084,9 +1123,7 @@ export async function backfillCertificateArtifact(
     }
     await sql.begin(async (tx) => {
       for (const item of rendered) {
-        const format: CertificateFormat = item.storageKey.endsWith("/pdf")
-          ? "pdf"
-          : "png";
+        const format = item.format;
         await tx`
           INSERT INTO certificate_artifacts (
             certificate_id, format, variant, storage_key, sha256, byte_size,

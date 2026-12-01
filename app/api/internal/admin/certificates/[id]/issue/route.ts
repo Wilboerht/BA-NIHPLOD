@@ -34,7 +34,7 @@ export async function POST(
         actorExternalId: auth.actor.externalAdminId,
         request: { path, method: "POST", body: auth.body },
       },
-      async () => ({
+      async (tx) => ({
         status: 200,
         body: {
           success: true,
@@ -43,6 +43,7 @@ export async function POST(
             id,
             draft: draft && typeof draft === "object" ? draft : undefined,
             request,
+            tx,
           }),
         },
       }),

@@ -30,12 +30,13 @@ export async function POST(
         actorExternalId: auth.actor.externalAdminId,
         request: { path, method: "POST", body: auth.body },
       },
-      async () => {
+      async (tx) => {
         await deleteCertificate({
           actor: auth.actor,
           id,
           reason: String(auth.body.reason ?? ""),
           request,
+          tx,
         });
         return { status: 200, body: { success: true } };
       },

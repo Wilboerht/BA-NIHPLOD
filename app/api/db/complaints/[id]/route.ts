@@ -1,11 +1,12 @@
 import { NextResponse } from 'next/server';
 import { sql } from '@/lib/db';
-import { requireAdmin, requireSuperAdmin } from '@/lib/auth';
+import { requireAdmin } from '@/lib/auth';
 import { readJsonBody } from '@/lib/api-utils';
 import { actorFromUser, writeAudit } from '@/lib/audit';
 import { isUuid } from '@/lib/validation';
 import { canTransitionComplaintStatus } from '@/lib/complaint-status';
 import {
+  canDeleteComplaints,
   canReadComplaints,
   canReadSensitiveComplaints,
   canWriteComplaints,
@@ -28,7 +29,10 @@ export async function GET(
     }
 
     const rows = await sql`
-      SELECT *
+      SELECT id, description, channel, evidence_image_url, evidence_image_urls,
+             status, handler_id, review_note, contact_info,
+             handled_by_external_admin_id, handled_by_name, handled_by_email,
+             created_at, updated_at
       FROM complaints
       WHERE id = ${id}
         AND deleted_at IS NULL
@@ -42,6 +46,7 @@ export async function GET(
       complaint.contact_info = null;
       complaint.evidence_image_url = null;
       complaint.evidence_image_urls = [];
+      complaint.handled_by_email = null;
     }
     return NextResponse.json({ data: complaint });
   } catch (err: unknown) {
@@ -183,7 +188,7 @@ export async function PUT(
 
 /**
  * DELETE /api/db/complaints/:id
- * 软删除投诉工单（仅限超级管理员；证据与审计保留）
+ * 软删除投诉工单（需要 ba:complaints:delete；证据与审计保留）
  */
 export async function DELETE(
   req: Request,
@@ -196,9 +201,13 @@ export async function DELETE(
       return NextResponse.json({ error: '工单 ID 格式无效' }, { status: 400 });
     }
 
-    const { user, response } = await requireSuperAdmin(req);
+    const { user, response } = await requireAdmin(req);
     if (response) {
       return response;
+    }
+
+    if (!user || !canDeleteComplaints(user)) {
+      return NextResponse.json({ error: '无权限删除举报' }, { status: 403 });
     }
 
     await sql.begin(async (tx) => {

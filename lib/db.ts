@@ -122,7 +122,7 @@ export async function findProfileForLogin(identifier: string): Promise<{ data: S
  */
 export async function getProfileById(id: string): Promise<{ data: SqlRow | null; error: Error | null }> {
   const result = await sql`
-    SELECT id, username, full_name, phone, role, is_banned, is_first_login, created_at, updated_at, auth_source, external_admin_id, main_totp_enabled, external_permissions, external_permissions
+    SELECT id, username, full_name, phone, role, is_banned, is_first_login, created_at, updated_at, auth_source, external_admin_id, main_totp_enabled, external_permissions
     FROM profiles WHERE id = ${id} AND deleted_at IS NULL LIMIT 1
   `;
   return { data: result[0] || null, error: null };
@@ -281,7 +281,11 @@ export async function getAllComplaints(
     const whereClause = sql`WHERE deleted_at IS NULL ${statusCondition} ${searchCondition}`;
 
     const result = await sql`
-      SELECT * FROM complaints
+      SELECT id, description, channel, evidence_image_url, evidence_image_urls,
+             status, handler_id, review_note, contact_info,
+             handled_by_external_admin_id, handled_by_name, handled_by_email,
+             created_at, updated_at
+      FROM complaints
       ${whereClause}
       ORDER BY created_at DESC
       LIMIT ${limit} OFFSET ${offset}
@@ -305,17 +309,28 @@ export async function getAllComplaints(
  * 获取系统仪表板统计数据
  */
 export async function getDashboardStats(
-  pendingAuditorId?: string
+  pendingAuditorId?: string,
+  options: { includeCertificates?: boolean; includeComplaints?: boolean } = {}
 ): Promise<{ data: Record<string, number>; error: Error | null }> {
+  const includeCertificates = options.includeCertificates !== false;
+  const includeComplaints = options.includeComplaints !== false;
   const pendingCertAuditorCondition = pendingAuditorId
     ? sql` AND auditor_id = ${pendingAuditorId}`
     : sql``;
 
   const [certCountRes, complaintCountRes, issuedCountRes, pendingCertCountRes] = await Promise.all([
-    sql`SELECT COUNT(*) as count FROM certificates WHERE status IN ('ISSUED', 'EXPIRED', 'REVOKED') AND deleted_at IS NULL`,
-    sql`SELECT COUNT(*) as count FROM complaints WHERE status IN ('PENDING', 'INVESTIGATING') AND deleted_at IS NULL`,
-    sql`SELECT COUNT(*) as count FROM certificates WHERE status = 'ISSUED' AND start_date <= CURRENT_DATE AND end_date >= CURRENT_DATE AND deleted_at IS NULL`,
-    sql`SELECT COUNT(*) as count FROM certificates WHERE status = 'PENDING' AND deleted_at IS NULL ${pendingCertAuditorCondition}`
+    includeCertificates
+      ? sql`SELECT COUNT(*) as count FROM certificates WHERE status IN ('ISSUED', 'EXPIRED', 'REVOKED') AND deleted_at IS NULL`
+      : Promise.resolve([]),
+    includeComplaints
+      ? sql`SELECT COUNT(*) as count FROM complaints WHERE status IN ('PENDING', 'INVESTIGATING') AND deleted_at IS NULL`
+      : Promise.resolve([]),
+    includeCertificates
+      ? sql`SELECT COUNT(*) as count FROM certificates WHERE status = 'ISSUED' AND start_date <= CURRENT_DATE AND end_date >= CURRENT_DATE AND deleted_at IS NULL`
+      : Promise.resolve([]),
+    includeCertificates
+      ? sql`SELECT COUNT(*) as count FROM certificates WHERE status = 'PENDING' AND deleted_at IS NULL ${pendingCertAuditorCondition}`
+      : Promise.resolve([]),
   ]);
 
   return {

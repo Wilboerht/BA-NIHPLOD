@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { getDashboardStats } from '@/lib/db';
 import { requireAdmin } from '@/lib/auth';
+import { canReadComplaints } from '@/lib/complaint-access';
+import { CERTIFICATE_PERMISSIONS, hasCertificatePermission } from '@/lib/certificate/access';
 
 export async function GET(req: Request) {
   try {
@@ -10,8 +12,13 @@ export async function GET(req: Request) {
       return response;
     }
 
+    const canIssue = hasCertificatePermission(user!, CERTIFICATE_PERMISSIONS.issue);
     const { data, error } = await getDashboardStats(
-      user?.role === 'AUDITOR' ? user.id : undefined
+      user?.role === 'AUDITOR' && !canIssue ? user.id : undefined,
+      {
+        includeCertificates: hasCertificatePermission(user!, CERTIFICATE_PERMISSIONS.read),
+        includeComplaints: canReadComplaints(user!),
+      },
     );
 
     if (error) {

@@ -36,6 +36,7 @@ export async function GET(req: Request) {
         contact_info: null,
         evidence_image_url: null,
         evidence_image_urls: [],
+        handled_by_email: null,
       };
     });
     return NextResponse.json({ data: sanitized, total: total || 0 });

@@ -50,7 +50,7 @@ export async function POST(req: Request) {
     const { formData, response: formError } = await readFormDataWithLimit(req, MAX_BODY_SIZE);
     if (formError || !formData) return formError!;
 
-    const file = formData.get('file') as File;
+    const file = formData.get('file');
     const bucketRaw = (formData.get('bucket') as string) || 'certificates';
     const bucket = ALLOWED_BUCKETS.has(bucketRaw) ? bucketRaw : null;
     const folder = sanitizeFolder((formData.get('folder') as string) || '');
@@ -59,32 +59,32 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: '不支持的上传目录' }, { status: 400 });
     }
 
-    if (!file) {
+    if (!file || typeof file === 'string') {
       return NextResponse.json({ error: 'No file provided' }, { status: 400 });
     }
 
-    // 文件类型校验
     if (!ALLOWED_TYPES.includes(file.type)) {
       return NextResponse.json(
         { error: '不支持的文件类型，仅允许 JPG/PNG/GIF/WebP/PDF' },
         { status: 400 }
       );
     }
-
-    // 文件大小校验
-    if (file.size > MAX_FILE_SIZE) {
+    if (file.size <= 0 || file.size > MAX_FILE_SIZE) {
       return NextResponse.json(
-        { error: '文件大小超过 10MB 限制' },
+        { error: '文件为空或大小超过 10MB 限制' },
         { status: 400 }
       );
     }
 
     const buffer = Buffer.from(await file.arrayBuffer());
-    
-    // 生成安全文件名（使用密码学随机）
-    const fileExt = file.name.split('.').pop()?.toLowerCase();
-    const safeExt = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'pdf'].includes(fileExt || '') ? fileExt : 'bin';
-    const fileName = `${folder ? folder + '/' : ''}${crypto.randomUUID()}.${safeExt}`;
+    const extensions: Record<string, string> = {
+      'image/jpeg': 'jpg',
+      'image/png': 'png',
+      'image/gif': 'gif',
+      'image/webp': 'webp',
+      'application/pdf': 'pdf',
+    };
+    const fileName = `${folder ? folder + '/' : ''}${crypto.randomUUID()}.${extensions[file.type]}`;
 
     const { path, error } = await uploadFile(
       bucket,

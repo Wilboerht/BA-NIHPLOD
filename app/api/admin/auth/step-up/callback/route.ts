@@ -16,6 +16,7 @@ import { getAdminSsoConfig } from "@/lib/admin-sso";
 import { writeAudit } from "@/lib/audit";
 import { getClientIpFromRequest } from "@/lib/request-ip";
 import { sql, checkActionRateLimit } from "@/lib/db";
+import { readInternalApiBody } from "@/lib/internal-api";
 import { logger } from "@/lib/logger";
 
 export const dynamic = "force-dynamic";
@@ -59,12 +60,13 @@ export async function POST(request: NextRequest) {
 
   let rawBody: string;
   try {
-    rawBody = await request.text();
-  } catch {
-    return NextResponse.json({ error: "Invalid body" }, { status: 400 });
-  }
-  if (rawBody.length > MAX_BODY_BYTES) {
-    return NextResponse.json({ error: "Body too large" }, { status: 413 });
+    rawBody = await readInternalApiBody(request, MAX_BODY_BYTES);
+  } catch (error) {
+    const tooLarge = error instanceof Error && error.message === "BODY_TOO_LARGE";
+    return NextResponse.json(
+      { error: tooLarge ? "Body too large" : "Invalid body" },
+      { status: tooLarge ? 413 : 400 }
+    );
   }
 
   const form = new URLSearchParams(rawBody);

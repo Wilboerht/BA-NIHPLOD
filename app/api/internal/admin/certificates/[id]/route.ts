@@ -71,7 +71,7 @@ export async function PATCH(
         actorExternalId: auth.actor.externalAdminId,
         request: { path, method: "PATCH", body: auth.body },
       },
-      async () => ({
+      async (tx) => ({
         status: 200,
         body: {
           success: true,
@@ -80,6 +80,7 @@ export async function PATCH(
             id,
             draft,
             request,
+            tx,
           }),
         },
       }),

@@ -7,6 +7,7 @@ import { Search, CheckCircle2, XCircle, FileImage, ShieldCheck, ShieldOff, X, Aw
 import CertificateGenerator, { CertData } from "@/components/certificate/CertificateGenerator";
 import { useToast } from "@/hooks/useToast";
 import { useEscapeKey } from "@/hooks/useEscapeKey";
+import { useModalA11y } from "@/hooks/useModalA11y";
 import { useDebounce } from "@/hooks/useDebounce";
 import { parseAuthScope } from "@/lib/utils";
 import { getTodayISO } from "@/lib/validation";
@@ -91,6 +92,8 @@ export default function CertificatesPage() {
   };
 
   useEscapeKey(closeIssueModal, showIssueModal);
+  const issueDialogRef = useRef<HTMLDivElement>(null);
+  useModalA11y(showIssueModal, issueDialogRef);
 
   useEffect(() => {
     setPage(1);
@@ -617,6 +620,8 @@ export default function CertificatesPage() {
               animate={{ x: 0 }}
               exit={{ x: '100%' }}
               transition={{ type: 'spring', damping: 28, stiffness: 280 }}
+              ref={issueDialogRef}
+              tabIndex={-1}
               role="dialog"
               aria-modal="true"
               aria-label="授权证书签发与调阅"

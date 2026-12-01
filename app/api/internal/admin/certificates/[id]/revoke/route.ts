@@ -30,7 +30,7 @@ export async function POST(
         actorExternalId: auth.actor.externalAdminId,
         request: { path, method: "POST", body: auth.body },
       },
-      async () => ({
+      async (tx) => ({
         status: 200,
         body: {
           success: true,
@@ -39,6 +39,7 @@ export async function POST(
             id,
             reason: String(auth.body.reason ?? ""),
             request,
+            tx,
           }),
         },
       }),

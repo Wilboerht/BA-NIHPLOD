@@ -23,7 +23,7 @@ export async function GET(
     requireActor: true,
   });
   if (!auth.ok) return auth.response;
-  const actorResult = await resolveRequestActor(request);
+  const actorResult = await resolveRequestActor(request, "ba.complaints.read");
   if (!actorResult.ok) return actorResult.response;
   const actor = actorResult.actor;
 

@@ -243,9 +243,26 @@ export async function readInternalApiBody(
   if (Number.isFinite(contentLength) && contentLength > maxBytes) {
     throw new Error("BODY_TOO_LARGE");
   }
-  const text = await request.text();
-  if (Buffer.byteLength(text, "utf8") > maxBytes) {
-    throw new Error("BODY_TOO_LARGE");
+  if (!request.body) return "";
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error("BODY_TOO_LARGE");
+      }
+      chunks.push(value);
+    }
+  } catch (error) {
+    if (error instanceof Error && error.message === "BODY_TOO_LARGE") throw error;
+    throw new Error("BODY_READ_FAILED");
   }
-  return text;
+  return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)), total).toString("utf8");
 }

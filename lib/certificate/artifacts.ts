@@ -7,11 +7,12 @@ import {
   renderCertificatePng,
   type CertificateRenderInput,
   type CertificateVariant,
-} from "./render";
+} from "./render.ts";
 
 export type CertificateFormat = "png" | "pdf";
 
 export interface StoredCertificateArtifact {
+  format: CertificateFormat;
   storageKey: string;
   sha256: string;
   byteSize: number;
@@ -67,8 +68,9 @@ export function certificateArtifactStorageKey(
   variant: CertificateVariant,
   format: CertificateFormat,
   templateVersion: string = CERTIFICATE_TEMPLATE_VERSION,
+  attemptId?: string,
 ): string {
-  return `${certificateId}/${variant}/${templateVersion}/${format}`;
+  return `${certificateId}/${variant}/${templateVersion}/${format}${attemptId ? `.${attemptId}` : ""}`;
 }
 
 async function buildPdf(png: Buffer): Promise<Buffer> {
@@ -108,6 +110,7 @@ export async function renderAndStoreArtifact(
     input.variant,
     format,
     CERTIFICATE_TEMPLATE_VERSION,
+    crypto.randomUUID(),
   );
   const fullPath = path.join(artifactRoot(), storageKey);
   if (!ensureInside(artifactRoot(), fullPath)) {
@@ -119,6 +122,7 @@ export async function renderAndStoreArtifact(
   await fs.rename(tempPath, fullPath);
   const sha256 = crypto.createHash("sha256").update(buffer).digest("hex");
   return {
+    format,
     storageKey,
     sha256,
     byteSize: buffer.byteLength,

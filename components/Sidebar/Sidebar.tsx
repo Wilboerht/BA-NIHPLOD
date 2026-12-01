@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import styles from "./Sidebar.module.css";
@@ -8,8 +8,11 @@ import { motion, AnimatePresence } from "framer-motion";
 import { Home, ShieldCheck, Megaphone, PanelLeftClose, PanelLeftOpen, LogOut, Globe, AlertCircle, ScrollText, ExternalLink } from "lucide-react";
 import { fetchWithTimeout } from "@/lib/fetch";
 import { useEscapeKey } from "@/hooks/useEscapeKey";
+import { useModalA11y } from "@/hooks/useModalA11y";
 import { useWorkbenchUser } from "@/components/auth/WorkbenchAuthContext";
 import { PLATFORM_NAME } from "@/lib/config";
+import { canReadComplaints } from "@/lib/complaint-access";
+import { CERTIFICATE_PERMISSIONS, hasCertificatePermission } from "@/lib/certificate/access";
 
 export default function Sidebar({
   isCollapsed,
@@ -23,10 +26,14 @@ export default function Sidebar({
   const userName = user.full_name || user.username || "User";
   const userEmail = user.username || user.phone || "admin@nihplod.cn";
   const userRole = user.role;
+  const canSeeComplaints = canReadComplaints(user);
+  const canSeeCertificates = hasCertificatePermission(user, CERTIFICATE_PERMISSIONS.read);
 
   const [showLogoutModal, setShowLogoutModal] = useState(false);
 
   useEscapeKey(() => setShowLogoutModal(false), showLogoutModal);
+  const logoutDialogRef = useRef<HTMLDivElement>(null);
+  useModalA11y(showLogoutModal, logoutDialogRef);
 
   const handleLogout = async () => {
     try {
@@ -62,14 +69,18 @@ export default function Sidebar({
 
         <div className={styles.group}>
           {!isCollapsed && <div className={styles.groupLabel}>管理中台</div>}
-          <Link href="/workbench/certificates" className={`${styles.menuLink} ${pathname.startsWith("/workbench/certificates") ? styles.active : ""}`}>
-            <span className={styles.icon}><ShieldCheck size={17} /></span>
-            {!isCollapsed && "授权核发中心"}
-          </Link>
-          <Link href="/workbench/complaints" className={`${styles.menuLink} ${pathname.startsWith("/workbench/complaints") ? styles.active : ""}`}>
-            <span className={styles.icon}><Megaphone size={17} /></span>
-            {!isCollapsed && "打假投诉审核"}
-          </Link>
+          {canSeeCertificates && (
+            <Link href="/workbench/certificates" className={`${styles.menuLink} ${pathname.startsWith("/workbench/certificates") ? styles.active : ""}`}>
+              <span className={styles.icon}><ShieldCheck size={17} /></span>
+              {!isCollapsed && "授权核发中心"}
+            </Link>
+          )}
+          {canSeeComplaints && (
+            <Link href="/workbench/complaints" className={`${styles.menuLink} ${pathname.startsWith("/workbench/complaints") ? styles.active : ""}`}>
+              <span className={styles.icon}><Megaphone size={17} /></span>
+              {!isCollapsed && "打假投诉审核"}
+            </Link>
+          )}
         </div>
 
         {userRole === 'SUPER_ADMIN' && (
@@ -143,6 +154,8 @@ export default function Sidebar({
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 10 }}
+              ref={logoutDialogRef}
+              tabIndex={-1}
               role="dialog"
               aria-modal="true"
               aria-labelledby="logout-dialog-title"

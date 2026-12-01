@@ -61,3 +61,49 @@ export async function wouldExceedPrivateQuota(additionalBytes: number): Promise<
   const used = await getPrivateStorageBytes();
   return used + Math.max(0, additionalBytes) > getMaxPrivateUploadBytes();
 }
+
+
+export class PrivateStorageQuotaError extends Error {
+  constructor() {
+    super("PRIVATE_STORAGE_QUOTA_EXCEEDED");
+    this.name = "PrivateStorageQuotaError";
+  }
+}
+
+let reservationQueue: Promise<void> = Promise.resolve();
+
+export async function withPrivateStorageReservation<T>(
+  additionalBytes: number,
+  run: () => Promise<T>
+): Promise<T> {
+  const previous = reservationQueue;
+  let release: () => void = () => {};
+  reservationQueue = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await previous;
+
+  const reservedBytes = Math.max(0, additionalBytes);
+  let used: number | null = null;
+  try {
+    used = await getPrivateStorageBytes();
+    if (used + reservedBytes > getMaxPrivateUploadBytes()) {
+      throw new PrivateStorageQuotaError();
+    }
+    cachedUsage = {
+      value: used + reservedBytes,
+      expiresAt: Date.now() + USAGE_CACHE_TTL_MS,
+    };
+    return await run();
+  } catch (error) {
+    if (used !== null) {
+      cachedUsage = {
+        value: Math.max(0, used),
+        expiresAt: Date.now() + USAGE_CACHE_TTL_MS,
+      };
+    }
+    throw error;
+  } finally {
+    release();
+  }
+}

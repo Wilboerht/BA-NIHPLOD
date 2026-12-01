@@ -283,7 +283,10 @@ export async function submitComplaintAction(formData: {
     let consentIpHash: string | null = null;
     try {
       const clientIP = await getClientIP();
-      consentIpHash = crypto.createHash('sha256').update(clientIP || 'unknown').digest('hex');
+      const hashSecret = process.env.PRIVACY_IP_HASH_SECRET || process.env.AUTH_SECRET;
+      consentIpHash = hashSecret
+        ? crypto.createHmac('sha256', hashSecret).update(clientIP || 'unknown').digest('hex')
+        : null;
     } catch {
       consentIpHash = null;
     }

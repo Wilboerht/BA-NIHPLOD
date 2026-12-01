@@ -35,6 +35,16 @@ export interface CertificateRenderResult {
   sealSha256: string | null;
 }
 
+export class CertificateContentTooLongError extends Error {
+  readonly code = "CERTIFICATE_CONTENT_TOO_LONG";
+  readonly status = 400;
+
+  constructor() {
+    super("授权主体或授权范围过长，无法完整排入证书，请精简内容后重试");
+    this.name = "CertificateContentTooLongError";
+  }
+}
+
 let fontsRegistered = false;
 
 function registerFontsOnce(): void {
@@ -81,7 +91,7 @@ async function resolveAssetSource(
     const root =
       process.env.PUBLIC_UPLOAD_ROOT ||
       path.join(process.cwd(), "public", "uploads");
-    const full = path.join(root, source.slice("/uploads/".length));
+    const full = path.join(/* turbopackIgnore: true */ root, source.slice("/uploads/".length));
     return ensureInside(root, full) ? full : null;
   }
   return null;
@@ -300,6 +310,10 @@ export async function renderCertificatePng(
     }
     if (lineIndex === 1) currentY += 22 * scale;
   });
+
+  if (currentY + 110 * scale > height - 160 * scale) {
+    throw new CertificateContentTooLongError();
+  }
 
   ctx.textAlign = "left";
   ctx.font = serif(15, "400");

@@ -7,10 +7,30 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: ba_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ba_e2e"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
     env:
       TZ: Asia/Shanghai
       NEXT_PUBLIC_BUSINESS_TIME_ZONE: Asia/Shanghai
       AUTH_SECRET: ci-only-secret-012345678901234567890123456789
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/ba_e2e
+      DB_TIMEZONE: Asia/Shanghai
+      CRON_SECRET: test-cron-secret
+      TRUST_PROXY_HEADERS: "true"
+      ADMIN_SSO_LOCAL_LOGIN_MODE: all
+      NEXT_PUBLIC_BASE_URL: http://127.0.0.1:3999
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -18,7 +38,29 @@ jobs:
           node-version: 22.18.0
           cache: npm
       - run: npm ci
+      - run: npm audit --audit-level=high --registry=https://registry.npmjs.org
       - run: npm run lint
       - run: npx tsc --noEmit
       - run: npm test
       - run: npm run build
+      - name: Initialize isolated E2E database
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1 -f db/schema.sql
+          npm run db:migrate:apply
+      - name: Run E2E smoke tests
+        run: |
+          set -euo pipefail
+          npm run start -- -p 3999 &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+          for attempt in {1..30}; do
+            if curl -fsS http://127.0.0.1:3999/api/health >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:3999/api/health >/dev/null
+          DATABASE_URL= npm run test:e2e -- \
+            --base http://127.0.0.1:3999 \
+            --db "$DATABASE_URL" \
+            --cron-secret=test-cron-secret

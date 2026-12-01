@@ -31,7 +31,7 @@ export async function POST(
     requireActor: true,
   });
   if (!auth.ok) return auth.response;
-  const actorResult = await resolveRequestActor(request);
+  const actorResult = await resolveRequestActor(request, "ba.complaints.write");
   if (!actorResult.ok) return actorResult.response;
   const actor = actorResult.actor;
 

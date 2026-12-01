@@ -35,6 +35,18 @@ if (process.env.NODE_ENV === "production") {
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   serverExternalPackages: ["@napi-rs/canvas"],
+  outputFileTracingIncludes: {
+    "/api/certificates/*": [
+      "./assets/fonts/*.otf",
+      "./public/cert-template.webp",
+      "./public/default-seal.png",
+    ],
+    "/api/internal/admin/certificates/*": [
+      "./assets/fonts/*.otf",
+      "./public/cert-template.webp",
+      "./public/default-seal.png",
+    ],
+  },
 
   async headers() {
     return [

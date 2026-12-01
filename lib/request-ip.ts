@@ -16,7 +16,23 @@ export function normalizeClientIp(value: string | null | undefined): string | nu
   return isIP(withoutBrackets) ? withoutBrackets : null;
 }
 
+let warnedProxyConfig = false;
+
+function trustProxyHeaders(): boolean {
+  const configured = process.env.TRUST_PROXY_HEADERS;
+  if (configured !== undefined) return configured === 'true';
+  if (process.env.NODE_ENV === 'production') {
+    if (!warnedProxyConfig) {
+      warnedProxyConfig = true;
+      console.error('[request-ip] 生产环境未配置 TRUST_PROXY_HEADERS=true，已忽略代理 IP 头');
+    }
+    return false;
+  }
+  return true;
+}
+
 export function getClientIp(headers: Pick<Headers, 'get'>): string {
+  if (!trustProxyHeaders()) return 'unknown';
   return normalizeClientIp(headers.get('x-real-ip'))
     ?? normalizeClientIp(headers.get('cf-connecting-ip'))
     ?? normalizeClientIp(headers.get('x-forwarded-for'))

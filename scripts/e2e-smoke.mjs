@@ -1,4 +1,4 @@
-﻿import fs from 'fs';
+import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import postgres from 'postgres';
@@ -146,12 +146,12 @@ await db.begin(async (tx) => {
 });
 
 const [superAdmin] = await db`
-  INSERT INTO profiles (username, full_name, email, password_hash, role, is_first_login)
-  VALUES ('super@test.local', 'Super Admin', 'super@test.local', ${superHash}, 'SUPER_ADMIN', false)
+  INSERT INTO profiles (username, full_name, email, password_hash, role, is_first_login, external_permissions)
+  VALUES ('super@test.local', 'Super Admin', 'super@test.local', ${superHash}, 'SUPER_ADMIN', false, '{}')
   RETURNING id`;
 const [auditor] = await db`
-  INSERT INTO profiles (username, full_name, email, password_hash, role, is_first_login)
-  VALUES ('auditor@test.local', 'Auditor One', 'auditor@test.local', ${auditHash}, 'AUDITOR', false)
+  INSERT INTO profiles (username, full_name, email, password_hash, role, is_first_login, external_permissions)
+  VALUES ('auditor@test.local', 'Auditor One', 'auditor@test.local', ${auditHash}, 'AUDITOR', false, '{ba:certificates:read,ba:certificates:submit,ba:certificates:update,ba:complaints:read,ba:complaints:write,ba:complaints:sensitive:read}')
   RETURNING id`;
 const [dealerA] = await db`INSERT INTO dealers (company_name, phone) VALUES ('测试旗舰店', '13800000001') RETURNING id`;
 const [dealerB] = await db`INSERT INTO dealers (company_name, phone) VALUES ('广州测试贸易有限公司', '13800000002') RETURNING id`;

@@ -11,10 +11,13 @@ import {
 import Link from "next/link";
 import { useToast } from "@/hooks/useToast";
 import { useEscapeKey } from "@/hooks/useEscapeKey";
+import { useModalA11y } from "@/hooks/useModalA11y";
 import { parseAuthScope } from "@/lib/utils";
 import { fetchWithTimeout } from "@/lib/fetch";
 import { COMPANY_FULL_NAME } from "@/lib/config";
 import CertificateGenerator, { CertData } from "@/components/certificate/CertificateGenerator";
+import { canReadComplaints } from "@/lib/complaint-access";
+import { CERTIFICATE_PERMISSIONS, hasCertificatePermission } from "@/lib/certificate/access";
 
 interface Complaint {
   id: string;
@@ -49,6 +52,9 @@ export default function WorkbenchPage() {
   const user = useWorkbenchUser();
   const userRole = user.role ?? null;
   const userId = user.id;
+  const canSeeComplaints = canReadComplaints(user);
+  const canSeeCertificates = hasCertificatePermission(user, CERTIFICATE_PERMISSIONS.read);
+  const canIssue = hasCertificatePermission(user, CERTIFICATE_PERMISSIONS.issue);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const dashboardRequestRef = useRef(0);
@@ -69,12 +75,18 @@ export default function WorkbenchPage() {
     try {
       const [statsRes, pendingComplaintsRes, investigatingRes, pendingRes] = await Promise.all([
         fetchWithTimeout('/api/db/stats'),
-        fetchWithTimeout('/api/db/complaints?status=PENDING&page=1&pageSize=4'),
-        fetchWithTimeout('/api/db/complaints?status=INVESTIGATING&page=1&pageSize=4'),
-        fetchWithTimeout('/api/db/certificates/pending?limit=5'),
+        canSeeComplaints
+          ? fetchWithTimeout('/api/db/complaints?status=PENDING&page=1&pageSize=4')
+          : Promise.resolve(null),
+        canSeeComplaints
+          ? fetchWithTimeout('/api/db/complaints?status=INVESTIGATING&page=1&pageSize=4')
+          : Promise.resolve(null),
+        canSeeCertificates
+          ? fetchWithTimeout('/api/db/certificates/pending?limit=5')
+          : Promise.resolve(null),
       ]);
       const failedResponse = [statsRes, pendingComplaintsRes, investigatingRes, pendingRes]
-        .find((res) => !res.ok);
+        .find((res) => res !== null && !res.ok);
       if (failedResponse) {
         const result = await failedResponse.json().catch(() => ({}));
         throw new Error(result.error || '工作台数据加载失败');
@@ -82,9 +94,9 @@ export default function WorkbenchPage() {
 
       const [statsData, pendingComplaintsData, investigatingData, pendingData] = await Promise.all([
         statsRes.json(),
-        pendingComplaintsRes.json(),
-        investigatingRes.json(),
-        pendingRes.json(),
+        pendingComplaintsRes ? pendingComplaintsRes.json() : Promise.resolve({ data: [] }),
+        investigatingRes ? investigatingRes.json() : Promise.resolve({ data: [] }),
+        pendingRes ? pendingRes.json() : Promise.resolve({ data: [] }),
       ]);
       if (requestId !== dashboardRequestRef.current) return;
 
@@ -112,7 +124,7 @@ export default function WorkbenchPage() {
     } finally {
       if (requestId === dashboardRequestRef.current) setIsLoading(false);
     }
-  }, []);
+  }, [canSeeComplaints, canSeeCertificates]);
 
   useEffect(() => {
     loadDashboard();
@@ -129,6 +141,8 @@ export default function WorkbenchPage() {
   };
 
   useEscapeKey(closeIssueModal, !!showIssueModal);
+  const issueDialogRef = useRef<HTMLDivElement>(null);
+  useModalA11y(!!showIssueModal, issueDialogRef);
 
   const handleApprove = (cert: PendingCert) => {
     const parsed = parseAuthScope(cert.auth_scope);
@@ -221,7 +235,7 @@ export default function WorkbenchPage() {
     }
   };
 
-  const isAdmin = userRole === 'SUPER_ADMIN';
+  const isAdmin = canIssue;
 
   return (
     <div className="px-4 md:px-10 py-8 md:pt-10 md:pb-12 w-full max-w-7xl mx-auto flex flex-col flex-1 min-h-0 gap-6 md:gap-8">
@@ -314,7 +328,7 @@ export default function WorkbenchPage() {
       {/* 双向待办工作台 (并排对齐且垂直撑满) */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-stretch flex-1 min-h-0">
         {/* 待核发审批面板 / 我最近的提报（左侧面板） */}
-        {(isAdmin || userRole === 'AUDITOR') && (
+        {canSeeCertificates && (isAdmin || userRole === 'AUDITOR') && (
           <motion.div
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
@@ -415,7 +429,7 @@ export default function WorkbenchPage() {
         )}
 
         {/* 最新待处理举报 */}
-        <div className="flex-1 notion-card flex flex-col p-0 overflow-hidden h-full bg-white border border-slate-100 transition-all">
+        <div className={`${canSeeComplaints ? 'flex-1' : 'hidden'} notion-card flex flex-col p-0 overflow-hidden h-full bg-white border border-slate-100 transition-all`}>
           <div className="px-6 py-5 border-b border-slate-50 flex items-center justify-between bg-white shrink-0">
             <div className="flex items-center gap-3">
                <div className="w-8 h-8 rounded-lg bg-slate-50 border border-slate-100 flex items-center justify-center">
@@ -497,6 +511,8 @@ export default function WorkbenchPage() {
               animate={{ x: 0 }}
               exit={{ x: '100%' }}
               transition={{ type: 'spring', damping: 28, stiffness: 280 }}
+              ref={issueDialogRef}
+              tabIndex={-1}
               role="dialog"
               aria-modal="true"
               aria-label="授权证书签发与审核"
@@ -537,7 +553,8 @@ export default function WorkbenchPage() {
                     isVoided={isViewVoided}
                     isPending={!!pendingApproveId}
                     pendingAction={pendingAction}
-                    userRole={userRole}
+                    userRole={canIssue ? 'SUPER_ADMIN' : userRole}
+                    canDownload={hasCertificatePermission(user, CERTIFICATE_PERMISSIONS.download)}
                     onSuccess={() => {
                       closeIssueModal();
                       loadDashboard();

@@ -55,8 +55,17 @@ export async function authenticateInternalApi(
   if (method !== "GET" && method !== "HEAD") {
     try {
       bodyText = await readInternalApiBody(request, maxBytes);
-    } catch {
-      return { ok: false, response: error("INVALID_REQUEST", "请求体读取失败", 400) };
+    } catch (bodyError) {
+      const tooLarge = bodyError instanceof Error && bodyError.message === "BODY_TOO_LARGE";
+      return {
+        ok: false,
+        response: tooLarge
+          ? NextResponse.json(
+              { success: false, error: { code: "BODY_TOO_LARGE", message: "请求体过大" } },
+              { status: 413, headers: { "Cache-Control": "no-store" } }
+            )
+          : error("INVALID_REQUEST", "请求体读取失败", 400),
+      };
     }
   }
 

@@ -18,6 +18,7 @@ npm install
 cp .env.local.example .env.local   # 填写 DATABASE_URL / AUTH_SECRET / NEXT_PUBLIC_BASE_URL
 npm run db:generate                # 生成 Prisma Client（构建前也会自动执行）
 psql -d ba_nihplod_db -f db/schema.sql   # 初始化数据库结构
+npm run db:migrate:apply          # 应用增量迁移并登记 schema_migrations
 npm run dev
 ```
 
@@ -88,10 +89,15 @@ ALTER DATABASE ba_nihplod_db SET timezone TO 'Asia/Shanghai';
 
 1. 构建：`npm ci && npm run build`（`prebuild` 自动执行 `prisma generate`）
 2. 启动：`npm run start`（常驻进程可用 pm2/systemd 管理）
-3. **反向代理必须设置 `X-Real-IP $remote_addr`**（应用优先读取该头用于限流），且不要将应用端口直接暴露公网；使用 Cloudflare 时需配置 `real_ip_header CF-Connecting-IP`，应用也会在缺少 X-Real-IP 时优先读取 `CF-Connecting-IP`，并对 `X-Forwarded-For` 取最后一跳
-4. 定时任务（建议每日一次），只接受请求头：
+3. **反向代理必须设置 `X-Real-IP $remote_addr` 并覆盖客户端传入值**，且不要将应用端口直接暴露公网；使用 Cloudflare 时需配置 `real_ip_header CF-Connecting-IP`，应用也会在缺少 X-Real-IP 时优先读取 `CF-Connecting-IP`，并对 `X-Forwarded-For` 取最后一跳。确认代理边界后必须设置 `TRUST_PROXY_HEADERS=true`；生产环境未显式开启时会忽略所有代理 IP 头。
+4. 定时任务只接受请求头。证书过期任务建议每日一次：
    ```bash
    curl -H "x-cron-secret: $CRON_SECRET" https://<域名>/api/cron/update-expired-certificates
+   ```
+   SSO 权限同步建议每 5 分钟一次，投诉通知重试建议每分钟一次：
+   ```bash
+   node scripts/run-cron.mjs /api/cron/admin-sso-sync
+   node scripts/run-cron.mjs /api/cron/retry-complaint-alerts
    ```
 
 ### 迁移部署
@@ -142,7 +148,7 @@ npm run migrate:evidence-private -- --apply --delete-old
 
 ### 私有证据与配额
 
-- `private/uploads` 存放投诉证据，只能通过管理员接口 `/api/files/complaints/...` 读取；
+- `private/uploads` 存放投诉证据，只能通过管理员接口 `/api/files/complaints/...` 读取，且需要 `ba:complaints:sensitive:read`；
 - `MAX_PRIVATE_UPLOAD_BYTES` 默认 2GB，超出时匿名上传返回 507；
 - `UPLOAD_RETENTION_DAYS` 供 `cleanup:uploads` 清理已关闭/软删除工单证据；未设置时脚本默认 **0（不清理）**，模板建议设为 180；
 - `DB_STATEMENT_TIMEOUT_MS` 默认 15000，避免慢查询长期占用连接；
@@ -167,6 +173,9 @@ npm run backup:uploads
 ```cron
 40 3 * * * cd /var/www/BA-NIHPLOD && npm run backup:db >> /var/log/ba-db-backup.log 2>&1
 50 3 * * * cd /var/www/BA-NIHPLOD && npm run backup:uploads >> /var/log/ba-uploads-backup.log 2>&1
+20 3 * * * cd /var/www/BA-NIHPLOD && node scripts/run-cron.mjs /api/cron/update-expired-certificates >> /var/log/ba-cert-expiry.log 2>&1
+*/5 * * * * cd /var/www/BA-NIHPLOD && node scripts/run-cron.mjs /api/cron/admin-sso-sync >> /var/log/ba-admin-sso-sync.log 2>&1
+* * * * * cd /var/www/BA-NIHPLOD && node scripts/run-cron.mjs /api/cron/retry-complaint-alerts >> /var/log/ba-complaint-alerts.log 2>&1
 10 4 * * * cd /var/www/BA-NIHPLOD && npm run cleanup:uploads -- --delete --purge-closed-days=180 >> /var/log/ba-cleanup.log 2>&1
 15 4 * * * cd /var/www/BA-NIHPLOD && node scripts/run-cron.mjs /api/cron/cleanup-internal-idempotency >> /var/log/ba-idempotency-cleanup.log 2>&1
 ```
@@ -202,12 +211,12 @@ rsync -av /var/backups/ba/ user@backup-host:/backup/ba/files/
 - 首次登录必须在服务端完成改密；`is_first_login=true` 时仅放行 `/api/auth/me` 与 `/api/auth/change-password`
 - 修改/重置密码后，`profiles.token_version` +1，旧 Token 立即失效（与时钟无关）
 - 角色变更/封禁也会 `token_version` +1，旧会话立即失效
-- 登录限流：请求前原子计数（并发无法绕过）、成功清零，5 分钟内最多 5 次失败（按 IP）；同一账号 5 分钟内最多 10 次失败
+- 登录限流：请求前原子计数；成功登录只清除当前账号计数，不用成功请求重置 IP 窗口；5 分钟内最多 5 次尝试（按 IP），同一账号最多 10 次
 - 敏感操作限流：创建/删除账号、重置密码、封禁、证书操作、修改密码等
 - 行为限流按 key 独立保存过期时间，短窗口清理不会重置 24 小时上传限额
 - 账号管理类接口仅限 `SUPER_ADMIN`（`lib/auth.ts#requireSuperAdmin`）
 - 证书/投诉删除为软删除：列表移除，业务数据、证据与审计链保留
-- 投诉删除（软删除）仅 `SUPER_ADMIN`；审核员只能流转状态
+- 投诉删除需要 `ba:complaints:delete`；状态流转需要 `ba:complaints:write`；联系方式和证据需要 `ba:complaints:sensitive:read`
 - 待审核证书：审核员可修改本人提交的待审核申请；持有 `ba:certificates:issue` 的管理员可查看全部待审并终审/直接签发；持有 `ba:certificates:update` 的 `SUPER_ADMIN` 可修改任意待审核证书
 - 已签发证书内容不可编辑；修正必须吊销后重新签发
 - 证书授权方由服务端固定为 `COMPANY_FULL_NAME`；自定义印章需持有 `ba:certificates:issue`
@@ -215,7 +224,8 @@ rsync -av /var/backups/ba/ user@backup-host:/backup/ba/files/
 - `audit_logs` 为 append-only：数据库 trigger 禁止 UPDATE/DELETE；删除证书改为 `SET NULL` + `certificate_ref`
 - 审计日志可通过 `npm run archive:audit` 归档到 JSONL 后再按保留策略清理；归档历史不参与在线查询
 - 生产环境 `.env.local` 权限必须为 `600`；不要保留可读的重复 `.env` 配置（`DATABASE_URL` 会泄露数据库密码）
-- 上传文件魔数校验 + 路径遍历防护；投诉证据写入 `private/uploads`，仅管理员可通过 `/api/files/complaints/...` 访问
+- 上传文件魔数校验 + 路径遍历防护；匿名 JPEG/PNG 在解码前限制为最多 2000 万像素、单边最多 12000 像素，元数据清除失败会拒绝上传；投诉证据写入 `private/uploads`，仅持有 `ba:complaints:sensitive:read` 的管理员可访问
+- 投诉 IP 使用 HMAC-SHA256 伪匿名化，优先读取 `PRIVACY_IP_HASH_SECRET`，未配置时复用 `AUTH_SECRET`
 - Nginx 应增加 `location ^~ /uploads/public-uploads/ { return 410; }`，防止旧证据路径继续被公开访问
 - 证书签章上传：主站和 BA 的 `server`/`location` 均需 `client_max_body_size 12m;`。主站接收 5MB 文件后会以 base64 转发（约 6.7MB），BA internal 上限 10MB；默认 1m 会返回 413。部署后用 `sudo nginx -T | grep -nE "server_name|client_max_body_size"` 确认两个站点均生效
 - 证书 internal 请求的 `x-internal-actor` 必须携带 `x-internal-actor-signature`（绑定 timestamp/nonce/actor）。升级顺序必须是先主站、后 BA；回滚窗口可临时设置 `INTERNAL_API_ALLOW_UNSIGNED_ACTOR=true`

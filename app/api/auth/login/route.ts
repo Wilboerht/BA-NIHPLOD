@@ -289,8 +289,7 @@ export async function POST(req: Request) {
       );
     }
 
-    // 登录成功：清除失败计数
-    await clearFailedAttempts(clientIP);
+    // 成功登录只清除当前账号计数，保留 IP 窗口防止跨账号密码喷洒重置限流。
     await clearFailedAttempts(accountKey);
 
     try {
