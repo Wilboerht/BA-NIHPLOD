@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { sql } from "@/lib/db";
-import { notifyMainSiteComplaint } from "@/lib/complaint-notify";
+import { nextComplaintAlertFailure, notifyMainSiteComplaint } from "@/lib/complaint-notify";
 import { logger } from "@/lib/logger";
 import { isCronRequestAuthorized } from "@/lib/cron-auth";
 
@@ -22,12 +22,14 @@ export async function GET(request: Request) {
       WHERE deleted_at IS NULL
         AND main_alerted_at IS NULL
         AND main_alert_attempts < ${MAX_ATTEMPTS}
+        AND dead_lettered_at IS NULL
       ORDER BY created_at ASC
       LIMIT 50
     `;
 
     let sent = 0;
     let failed = 0;
+    let deadLettered = 0;
 
     for (const row of rows) {
       const result = await notifyMainSiteComplaint({
@@ -51,23 +53,30 @@ export async function GET(request: Request) {
           WHERE id = ${row.id}
         `;
       } else {
+        const failure = nextComplaintAlertFailure(Number(row.main_alert_attempts), result.error, MAX_ATTEMPTS);
         failed += 1;
+        if (failure.dead) deadLettered++;
         await sql`
           UPDATE complaints
-          SET main_alert_attempts = main_alert_attempts + 1,
-              main_alert_last_error = ${result.error.slice(0, 500)},
+          SET main_alert_attempts = ${failure.attempts},
+              main_alert_last_error = ${failure.lastError},
+              dead_lettered_at = ${failure.dead ? new Date() : null},
               updated_at = NOW()
           WHERE id = ${row.id}
         `;
       }
     }
 
+    if (failed > 0) {
+      logger.error("[ComplaintAlertRetry] 部分通知失败", { checked: rows.length, sent, failed, deadLettered });
+    }
     return NextResponse.json({
-      success: true,
+      success: failed === 0,
       checked: rows.length,
       sent,
       failed,
-    });
+      deadLettered,
+    }, { status: failed > 0 ? 503 : 200 });
   } catch (error) {
     logger.error("[ComplaintAlertRetry] failed", { error: String(error) });
     return NextResponse.json(

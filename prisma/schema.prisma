@@ -183,6 +183,7 @@ model Complaint {
   main_alerted_at    DateTime? @db.Timestamptz(6)
   main_alert_attempts Int      @default(0)
   main_alert_last_error String?
+  dead_lettered_at  DateTime?       @db.Timestamptz(6)
   created_at         DateTime        @default(now()) @db.Timestamptz(6)
   updated_at         DateTime        @default(now()) @updatedAt @db.Timestamptz(6)
   deleted_at         DateTime?       @db.Timestamptz(6)
@@ -345,6 +346,19 @@ model CertificateArtifact {
   @@index([variant, created_at])
   @@index([sha256])
   @@map("certificate_artifacts")
+}
+
+model AuthRevocationTask {
+  jti              String   @id
+  exp_at           DateTime @db.Timestamptz(6)
+  attempts         Int      @default(0)
+  last_error       String?
+  dead_lettered_at DateTime? @db.Timestamptz(6)
+  created_at       DateTime @default(now()) @db.Timestamptz(6)
+  updated_at       DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+
+  @@index([dead_lettered_at, exp_at])
+  @@map("auth_revocation_tasks")
 }
 
 model InternalRequestIdempotency {

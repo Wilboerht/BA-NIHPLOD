@@ -94,11 +94,14 @@ ALTER DATABASE ba_nihplod_db SET timezone TO 'Asia/Shanghai';
    ```bash
    curl -H "x-cron-secret: $CRON_SECRET" https://<域名>/api/cron/update-expired-certificates
    ```
-   SSO 权限同步建议每 5 分钟一次，投诉通知重试建议每分钟一次：
+   SSO 权限同步建议每 5 分钟一次，投诉通知与登出撤销重试建议每分钟一次：
    ```bash
    node scripts/run-cron.mjs /api/cron/admin-sso-sync
    node scripts/run-cron.mjs /api/cron/retry-complaint-alerts
+   node scripts/run-cron.mjs /api/cron/revoke-auth-tokens
    ```
+
+   投诉通知只有在主站返回 `data.sent=true` 时才算完成。连续失败 10 次后进入死信，可通过主站 `/api/admin/subsites/ba/complaints/dead-letters` 查询并手动重试。登出时若 token 黑名单写入失败，会返回 503 并持久化到 `auth_revocation_tasks`，由上述撤销 cron 补偿。
 
 ### 迁移部署
 
@@ -176,6 +179,7 @@ npm run backup:uploads
 20 3 * * * cd /var/www/BA-NIHPLOD && node scripts/run-cron.mjs /api/cron/update-expired-certificates >> /var/log/ba-cert-expiry.log 2>&1
 */5 * * * * cd /var/www/BA-NIHPLOD && node scripts/run-cron.mjs /api/cron/admin-sso-sync >> /var/log/ba-admin-sso-sync.log 2>&1
 * * * * * cd /var/www/BA-NIHPLOD && node scripts/run-cron.mjs /api/cron/retry-complaint-alerts >> /var/log/ba-complaint-alerts.log 2>&1
+* * * * * cd /var/www/BA-NIHPLOD && node scripts/run-cron.mjs /api/cron/revoke-auth-tokens >> /var/log/ba-auth-revocations.log 2>&1
 10 4 * * * cd /var/www/BA-NIHPLOD && npm run cleanup:uploads -- --delete --purge-closed-days=180 >> /var/log/ba-cleanup.log 2>&1
 15 4 * * * cd /var/www/BA-NIHPLOD && node scripts/run-cron.mjs /api/cron/cleanup-internal-idempotency >> /var/log/ba-idempotency-cleanup.log 2>&1
 ```

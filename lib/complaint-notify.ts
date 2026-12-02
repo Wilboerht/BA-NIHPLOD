@@ -15,6 +15,15 @@ export interface ComplaintNotificationInput {
   createdAt: string;
 }
 
+export function nextComplaintAlertFailure(attempts: number, error: string, maxAttempts = 10) {
+  const nextAttempts = attempts + 1;
+  return {
+    attempts: nextAttempts,
+    dead: nextAttempts >= maxAttempts,
+    lastError: error.slice(0, 500),
+  };
+}
+
 export async function notifyMainSiteComplaint(
   input: ComplaintNotificationInput
 ): Promise<{ ok: true } | { ok: false; error: string }> {
@@ -39,12 +48,12 @@ export async function notifyMainSiteComplaint(
       cache: "no-store",
     });
     const json = (await response.json().catch(() => null)) as
-      | { success?: boolean; error?: { code?: string; message?: string } }
+      | { success?: boolean; data?: { sent?: boolean }; error?: { code?: string; message?: string } }
       | null;
-    if (!response.ok || !json?.success) {
+    if (!response.ok || !json?.success || json.data?.sent !== true) {
       return {
         ok: false,
-        error: json?.error?.message || `HTTP ${response.status}`,
+        error: json?.error?.message || "主站未确认通知已发送",
       };
     }
     return { ok: true };
