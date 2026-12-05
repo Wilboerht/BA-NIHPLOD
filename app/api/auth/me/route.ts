@@ -26,6 +26,7 @@ export async function GET(request: Request) {
           phone: profile.phone,
           username: profile.username,
           full_name: profile.full_name,
+          email: profile.email ?? null,
           role: profile.role,
           is_first_login: profile.is_first_login,
           is_banned: profile.is_banned,

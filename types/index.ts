@@ -13,6 +13,7 @@ export interface UserSession {
   phone?: string;
   username?: string;
   full_name?: string;
+  email?: string | null;
   role?: string;
   is_first_login?: boolean;
   is_banned?: boolean;

@@ -24,7 +24,7 @@ export default function Sidebar({
   const pathname = usePathname();
   const user = useWorkbenchUser();
   const userName = user.full_name || user.username || "User";
-  const userEmail = user.username || user.phone || "admin@nihplod.cn";
+  const userEmail = user.email || user.username || user.phone || "admin@nihplod.cn";
   const userRole = user.role;
   const canSeeComplaints = canReadComplaints(user);
   const canSeeCertificates = hasCertificatePermission(user, CERTIFICATE_PERMISSIONS.read);
