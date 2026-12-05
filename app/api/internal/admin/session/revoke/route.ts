@@ -58,6 +58,10 @@ export async function POST(request: Request) {
       RETURNING id, token_version
     `;
     if (rows.length > 0) {
+      const adminChange =
+        reason === "admin_update" ||
+        reason === "admin_delete" ||
+        reason === "admin_password_change";
       const reasonComment =
         reason === "admin_update"
           ? "主站管理员变更，撤销 BA 本地会话"
@@ -74,7 +78,7 @@ export async function POST(request: Request) {
           source: "main",
           externalId: actor.externalAdminId,
         },
-        action: "ADMIN_SSO_LOGOUT_REVOKE",
+        action: adminChange ? "ADMIN_SSO_ADMIN_REVOKE" : "ADMIN_SSO_LOGOUT_REVOKE",
         targetType: "profile",
         targetId: String(rows[0].id),
         comment: reasonComment,

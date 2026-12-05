@@ -73,6 +73,7 @@ if (mappings.length === 0) {
 }
 
 const sql = postgres(databaseUrl);
+const breakGlassUsername = (process.env.BA_BREAK_GLASS_USERNAME || "ba-emergency").trim();
 let failures = 0;
 
 try {
@@ -89,6 +90,11 @@ try {
       continue;
     }
     const profile = rows[0];
+    if (profile.username && profile.username === breakGlassUsername) {
+      console.error(`✗ 拒绝映射 break-glass 应急账号: ${baProfileId}`);
+      failures += 1;
+      continue;
+    }
     if (
       profile.external_admin_id &&
       profile.external_admin_id !== mainAdminId &&

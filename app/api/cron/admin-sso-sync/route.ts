@@ -72,7 +72,7 @@ export async function GET(request: Request) {
 
   const shadowAdmins = await sql`
     SELECT id, external_admin_id, external_token_version, external_role, role,
-           is_banned, main_totp_enabled, external_permissions
+           email, full_name, is_banned, main_totp_enabled, external_permissions
     FROM profiles
     WHERE auth_source = 'sso'
       AND external_admin_id IS NOT NULL
@@ -147,6 +147,12 @@ export async function GET(request: Request) {
           continue;
         }
 
+        const nextEmail =
+          typeof status.email === "string" && status.email ? status.email : null;
+        const nextName =
+          typeof status.name === "string" && status.name ? status.name : null;
+        const emailChanged = nextEmail !== null && nextEmail !== shadow.email;
+        const nameChanged = nextName !== null && nextName !== shadow.full_name;
         const versionChanged =
           shadow.external_token_version === null ||
           Number(shadow.external_token_version) !== status.ver;
@@ -155,18 +161,20 @@ export async function GET(request: Request) {
         const totpChanged =
           Boolean(shadow.main_totp_enabled) !== Boolean(status.totpEnabled);
         const bannedChanged = Boolean(shadow.is_banned);
-
-        if (
+        const securityChanged =
           versionChanged ||
           roleChanged ||
           externalRoleChanged ||
           permissionsChanged ||
           totpChanged ||
-          bannedChanged
-        ) {
+          bannedChanged;
+
+        if (securityChanged) {
           await sql`
             UPDATE profiles
-            SET role = ${localRole},
+            SET email = COALESCE(${nextEmail}, email),
+                full_name = COALESCE(${nextName}, full_name),
+                role = ${localRole},
                 external_permissions = ${statusPermissions},
                 is_banned = FALSE,
                 is_first_login = FALSE,
@@ -195,11 +203,36 @@ export async function GET(request: Request) {
             request,
             after: {
               externalAdminId: externalId,
+              email: nextEmail ?? shadow.email,
+              fullName: nextName ?? shadow.full_name,
               role: localRole,
               permissions: statusPermissions,
               externalRole: status.role,
               version: status.ver,
               totpEnabled: status.totpEnabled,
+            },
+          }).catch(() => {});
+        } else if (emailChanged || nameChanged) {
+          await sql`
+            UPDATE profiles
+            SET email = COALESCE(${nextEmail}, email),
+                full_name = COALESCE(${nextName}, full_name),
+                last_synced_at = NOW(),
+                updated_at = NOW()
+            WHERE id = ${shadow.id} AND deleted_at IS NULL
+          `;
+          updated += 1;
+          await writeAudit(sql, {
+            actor: { source: "system" },
+            action: "ADMIN_SSO_SYNC_UPDATE",
+            targetType: "profile",
+            targetId: String(shadow.id),
+            comment: "同步主站管理员资料",
+            request,
+            after: {
+              externalAdminId: externalId,
+              email: nextEmail ?? shadow.email,
+              fullName: nextName ?? shadow.full_name,
             },
           }).catch(() => {});
         } else {
