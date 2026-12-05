@@ -430,6 +430,10 @@ export async function upsertShadowAdmin(
           is_first_login = FALSE,
           deleted_at = NULL,
           auth_source = 'sso',
+          password_hash = NULL,
+          token_version = token_version + CASE
+            WHEN external_token_version IS DISTINCT FROM ${claims.ver} THEN 1 ELSE 0
+          END,
           external_admin_id = ${claims.sub},
           external_role = ${claims.role},
           external_token_version = ${claims.ver},
@@ -475,6 +479,10 @@ export async function upsertShadowAdmin(
           is_banned = FALSE,
           is_first_login = FALSE,
           auth_source = 'sso',
+          password_hash = NULL,
+          token_version = token_version + CASE
+            WHEN external_token_version IS DISTINCT FROM ${claims.ver} THEN 1 ELSE 0
+          END,
           external_admin_id = ${claims.sub},
           external_role = ${claims.role},
           external_token_version = ${claims.ver},

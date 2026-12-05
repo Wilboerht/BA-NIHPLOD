@@ -81,6 +81,7 @@ try {
           external_admin_id = NULL,
           external_role = NULL,
           external_token_version = NULL,
+          external_permissions = ARRAY[]::TEXT[],
           main_totp_enabled = FALSE,
           token_version = token_version + 1,
           updated_at = NOW()

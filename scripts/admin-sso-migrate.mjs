@@ -122,6 +122,8 @@ try {
           UPDATE profiles
           SET external_admin_id = ${mainAdminId},
               auth_source = 'sso',
+              password_hash = NULL,
+              external_permissions = ARRAY[]::TEXT[],
               is_first_login = FALSE,
               is_banned = FALSE,
               external_token_version = NULL,

@@ -11,7 +11,7 @@ const REVOKE_PATH = "/api/internal/admin/session/revoke";
 
 /**
  * POST /api/internal/admin/session/revoke?externalAdminId=...
- * 主站管理员登出时撤销对应 BA 影子账号的本地会话。
+ * 主站管理员登出或账号/权限变更时撤销对应 BA 影子账号的本地会话。
  */
 export async function POST(request: Request) {
   const auth = await authenticateInternalApi(request, REVOKE_PATH, "POST", ["ba"], 1024 * 1024, {
@@ -33,11 +33,18 @@ export async function POST(request: Request) {
       { status: 400 }
     );
   }
-  if (externalAdminId !== actor.externalAdminId) {
-    return NextResponse.json(
-      { success: false, error: { code: "FORBIDDEN", message: "只能撤销当前管理员的会话" } },
-      { status: 403 }
-    );
+
+  let reason: string | null = null;
+  if (auth.bodyText) {
+    try {
+      const parsed = JSON.parse(auth.bodyText) as { reason?: unknown };
+      reason =
+        typeof parsed.reason === "string" && parsed.reason.trim()
+          ? parsed.reason.trim().slice(0, 100)
+          : null;
+    } catch {
+      reason = null;
+    }
   }
 
   try {
@@ -51,9 +58,17 @@ export async function POST(request: Request) {
       RETURNING id, token_version
     `;
     if (rows.length > 0) {
+      const reasonComment =
+        reason === "admin_update"
+          ? "主站管理员变更，撤销 BA 本地会话"
+          : reason === "admin_delete"
+            ? "主站管理员删除，撤销 BA 本地会话"
+            : reason === "admin_password_change"
+              ? "主站管理员改密，撤销 BA 本地会话"
+              : "主站管理员登出，撤销 BA 本地会话";
       await writeAudit(sql, {
         actor: {
-          id: String(rows[0].id),
+          id: null,
           role: actor.baRole ?? null,
           name: actor.name || actor.email || "主站管理员",
           source: "main",
@@ -62,8 +77,13 @@ export async function POST(request: Request) {
         action: "ADMIN_SSO_LOGOUT_REVOKE",
         targetType: "profile",
         targetId: String(rows[0].id),
-        comment: "主站管理员登出，撤销 BA 本地会话",
+        comment: reasonComment,
         request,
+        after: {
+          reason,
+          operatorExternalId: actor.externalAdminId,
+          targetExternalAdminId: externalAdminId,
+        },
       }).catch(() => {});
     }
     return NextResponse.json({
