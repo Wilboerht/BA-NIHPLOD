@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getComplaintAuditLogs } from '@/lib/db';
 import { requireAdmin } from '@/lib/auth';
-import { canReadComplaints } from '@/lib/complaint-access';
+import { canReadComplaints, canReadSensitiveComplaints } from '@/lib/complaint-access';
 import { isUuid } from '@/lib/validation';
 
 export async function GET(
@@ -24,7 +24,10 @@ export async function GET(
       return NextResponse.json({ error: '无权限查看举报日志' }, { status: 403 });
     }
 
-    const { data, error } = await getComplaintAuditLogs(id);
+    const { data, error } = await getComplaintAuditLogs(
+      id,
+      canReadSensitiveComplaints(user)
+    );
 
     if (error) {
       return NextResponse.json({ error: '获取审计日志失败' }, { status: 500 });

@@ -1002,6 +1002,7 @@ async function generateCertificateArtifact(
     WHERE certificate_id = ${options.id}
       AND format = ${options.format}
       AND variant = ${variant}
+      AND template_version = ${CERTIFICATE_TEMPLATE_VERSION}
     ORDER BY created_at DESC
     LIMIT 1
   `;
@@ -1096,7 +1097,9 @@ export async function backfillCertificateArtifact(
   const existing = await sql`
     SELECT format, storage_key, sha256
     FROM certificate_artifacts
-    WHERE certificate_id = ${id} AND variant = ${variant}
+    WHERE certificate_id = ${id}
+      AND variant = ${variant}
+      AND template_version = ${CERTIFICATE_TEMPLATE_VERSION}
     ORDER BY created_at DESC
   `;
   const validFormats = new Set<CertificateFormat>();

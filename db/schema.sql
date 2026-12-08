@@ -192,6 +192,13 @@ CREATE TABLE IF NOT EXISTS token_blacklist (
 
 CREATE INDEX IF NOT EXISTS idx_token_blacklist_exp_at ON token_blacklist(exp_at);
 
+-- Durable replay guard: SSO JTI / internal nonce / break-glass TOTP
+CREATE TABLE IF NOT EXISTS replay_guard (
+    key TEXT PRIMARY KEY,
+    expires_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_replay_guard_expires_at ON replay_guard(expires_at);
+
 -- ============================================================================
 -- 9. 登录限速表（持久化登录尝试记录）
 -- ============================================================================

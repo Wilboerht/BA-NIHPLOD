@@ -11,6 +11,7 @@ import { sql } from "@/lib/db";
 import { createToken, setAuthCookie } from "@/lib/auth";
 import { normalizeBaPermissions } from "@/lib/certificate/access";
 import { logger } from "@/lib/logger";
+import { consumeReplayKey } from "@/lib/replay-store";
 
 export const ADMIN_SSO_AUDIENCE = "ba-admin";
 export const ADMIN_SSO_ISSUER = "https://nihplod.cn";
@@ -282,16 +283,9 @@ async function verifyLegacyHs256(
   return payload as Record<string, unknown>;
 }
 
-const usedJti = new Map<string, number>();
-
-function consumeJti(jti: string, expSeconds: number): boolean {
-  const now = Date.now();
-  for (const [key, expiresAt] of usedJti) {
-    if (expiresAt <= now) usedJti.delete(key);
-  }
-  if (usedJti.has(jti)) return false;
-  usedJti.set(jti, expSeconds * 1000 + 60_000);
-  return true;
+async function consumeJti(jti: string, expSeconds: number): Promise<boolean> {
+  const ttlMs = Math.max(1000, expSeconds * 1000 - Date.now() + 60_000);
+  return consumeReplayKey("admin-sso-jti", jti, ttlMs);
 }
 
 export async function verifyAdminSsoAssertion(
@@ -354,7 +348,7 @@ export async function verifyAdminSsoAssertion(
   if (!payload.totp) {
     throw new AdminSsoError("TOTP_REQUIRED", "请先在主站开启二次验证", 403);
   }
-  if (!consumeJti(payload.jti, payload.exp)) {
+  if (!(await consumeJti(payload.jti, payload.exp))) {
     throw new AdminSsoError("ASSERTION_REPLAYED", "管理员断言已被使用", 401);
   }
 

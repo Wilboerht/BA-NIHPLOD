@@ -7,6 +7,7 @@
  * BA 为单实例，nonce 使用进程内 TTL 缓存；未来多实例需迁移到 Redis/DB。
  */
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "crypto";
+import { consumeReplayKey } from "@/lib/replay-store";
 
 const TIMESTAMP_TOLERANCE_SECONDS = 300;
 const MIN_SECRET_LENGTH = 32;
@@ -182,16 +183,8 @@ export function isTimestampValid(timestamp: number): boolean {
   return Math.abs(now - timestamp) <= TIMESTAMP_TOLERANCE_SECONDS;
 }
 
-const nonceCache = new Map<string, number>();
-
-export function checkAndRecordNonce(nonce: string): boolean {
-  const now = Date.now();
-  for (const [key, expiresAt] of nonceCache) {
-    if (expiresAt <= now) nonceCache.delete(key);
-  }
-  if (nonceCache.has(nonce)) return false;
-  nonceCache.set(nonce, now + NONCE_TTL_MS);
-  return true;
+export async function checkAndRecordNonce(nonce: string): Promise<boolean> {
+  return consumeReplayKey("internal-api-nonce", nonce, NONCE_TTL_MS);
 }
 
 export function isProjectAllowed(

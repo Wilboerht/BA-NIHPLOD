@@ -85,7 +85,7 @@ export async function authenticateInternalApi(
   if (!isProjectAllowed(config, allowedProjects)) {
     return { ok: false, response: error("FORBIDDEN_PROJECT", "该项目无权访问此端点", 403) };
   }
-  if (!checkAndRecordNonce(nonce)) {
+  if (!(await checkAndRecordNonce(nonce))) {
     return { ok: false, response: error("REPLAY_ATTACK", "重复请求 nonce", 401) };
   }
 

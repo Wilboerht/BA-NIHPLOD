@@ -22,17 +22,19 @@ export async function GET(req: Request) {
     }
     const status = rawStatus || undefined;
     const q = searchParams.get('q')?.trim().slice(0, 200) || undefined;
-    const { data, total, error } = await getAllComplaints(page, pageSize, status, q);
+    const sensitive = canReadSensitiveComplaints(user);
+    const { data, total, error } = await getAllComplaints(page, pageSize, status, q, sensitive);
 
     if (error) {
       return NextResponse.json({ error: '获取投诉列表失败' }, { status: 500 });
     }
 
-    const sensitive = canReadSensitiveComplaints(user);
     const sanitized = (data || []).map((row) => {
       if (sensitive) return row;
       return {
         ...row,
+        description: null,
+        review_note: null,
         contact_info: null,
         evidence_image_url: null,
         evidence_image_urls: [],

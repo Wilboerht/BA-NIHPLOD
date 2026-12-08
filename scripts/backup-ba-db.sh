@@ -65,19 +65,28 @@ chmod 700 "$DEST"
 
 TS="$(date +%Y%m%d_%H%M%S)"
 FILE="$DEST/ba_nihplod_db_${TS}.dump"
+TMP="$DEST/.ba_nihplod_db_${TS}.dump.tmp"
+trap 'rm -f "$TMP" "$TMP.sha256"' EXIT
 
 echo "[backup-ba-db] dumping ba_nihplod_db -> $FILE"
-pg_dump -Fc --no-owner --no-privileges -d "$DATABASE_URL" -f "$FILE"
+pg_dump -Fc --no-owner --no-privileges -d "$DATABASE_URL" -f "$TMP"
+pg_restore --list "$TMP" >/dev/null
+mv "$TMP" "$FILE"
 
 sha256sum "$FILE" > "$FILE.sha256"
+sha256sum -c "$FILE.sha256" >/dev/null
 chmod 600 "$FILE" "$FILE.sha256"
 
 if [[ -n "$OFFSITE_TARGET" ]]; then
   if command -v rsync >/dev/null 2>&1; then
     echo "[backup-ba-db] offsite -> $OFFSITE_TARGET"
-    rsync -a "$FILE" "$FILE.sha256" "${OFFSITE_TARGET%/}/"
+    if ! rsync -a "$FILE" "$FILE.sha256" "${OFFSITE_TARGET%/}/"; then
+      echo "ERROR: offsite copy failed; keeping local backup and old backups" >&2
+      exit 1
+    fi
   else
-    echo "WARN: rsync not found; offsite copy skipped" >&2
+    echo "ERROR: OFFSITE_TARGET configured but rsync not found" >&2
+    exit 1
   fi
 fi
 

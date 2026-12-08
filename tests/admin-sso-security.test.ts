@@ -103,12 +103,12 @@ test("complaint status transitions match design", () => {
   assert.equal(canTransitionComplaintStatus("REJECTED", "PENDING"), false);
 });
 
-test("break-glass TOTP verifies once and rejects replay", () => {
+test("break-glass TOTP verifies once and rejects replay", async () => {
   const secret = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
   const token = generateSync({ secret });
-  assert.equal(verifyBreakGlassTotp(token, secret), true);
-  assert.equal(verifyBreakGlassTotp(token, secret), false);
-  assert.equal(verifyBreakGlassTotp("000000", secret), false);
+  assert.equal(await verifyBreakGlassTotp(token, secret), true);
+  assert.equal(await verifyBreakGlassTotp(token, secret), false);
+  assert.equal(await verifyBreakGlassTotp("000000", secret), false);
 });
 
 test("evidence token is bound to complaint/index and expiry", () => {

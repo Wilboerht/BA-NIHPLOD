@@ -5,6 +5,8 @@ import { requireAdmin } from '@/lib/auth';
 import { resolveStorageFilePath } from '@/lib/storage';
 import { isUuid } from '@/lib/validation';
 import { canReadSensitiveComplaints } from '@/lib/complaint-access';
+import { writeAudit } from '@/lib/audit';
+import { sql } from '@/lib/db';
 
 const CONTENT_TYPES: Record<string, string> = {
   png: 'image/png',
@@ -57,6 +59,22 @@ export async function GET(
     const contentType = CONTENT_TYPES[ext] || 'application/octet-stream';
     const buffer = await fs.readFile(fullPath);
     const download = new URL(req.url).searchParams.get('download') === '1';
+
+    await writeAudit(sql, {
+      actor: {
+        id: user.id,
+        role: user.role,
+        name: user.full_name || null,
+        source: 'ba',
+        externalId: user.external_admin_id || null,
+      },
+      action: 'DOWNLOAD_COMPLAINT_EVIDENCE',
+      targetType: 'file',
+      targetId: fileName,
+      comment: '下载投诉证据文件',
+      after: { fileName, download },
+      request: req,
+    }).catch(() => {});
 
     return new NextResponse(buffer, {
       status: 200,

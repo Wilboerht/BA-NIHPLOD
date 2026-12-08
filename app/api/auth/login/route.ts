@@ -247,7 +247,7 @@ export async function POST(req: Request) {
         console.error('[login] BA_BREAK_GLASS_TOTP_SECRET 未配置');
         return NextResponse.json({ error: '应急账号未完成 TOTP 配置' }, { status: 503 });
       }
-      if (!totpCode || !verifyBreakGlassTotp(totpCode, totpSecret)) {
+      if (!totpCode || !(await verifyBreakGlassTotp(totpCode, totpSecret))) {
         try {
           await writeAudit(sql, {
             actor: profileActor,

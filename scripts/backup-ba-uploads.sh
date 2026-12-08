@@ -43,28 +43,47 @@ chmod 700 "$DEST"
 
 TS="$(date +%Y%m%d_%H%M%S)"
 FILE="$DEST/ba-files_${TS}.tar.gz"
+TMP="$DEST/.ba-files_${TS}.tar.gz.tmp"
+trap 'rm -f "$TMP" "$TMP.sha256"' EXIT
 
-INCLUDES=()
-[[ -d "$APP_DIR/public/uploads" ]] && INCLUDES+=("public/uploads")
-[[ -d "$APP_DIR/private" ]] && INCLUDES+=("private")
+REL=()
+ABS=()
+[[ -d "$APP_DIR/public/uploads" ]] && REL+=("public/uploads")
+[[ -d "$APP_DIR/private" ]] && REL+=("private")
+for key in PUBLIC_UPLOAD_ROOT PRIVATE_UPLOAD_ROOT CERTIFICATE_ARTIFACT_ROOT; do
+  root="$(read_env_value "$key")"
+  [[ -n "$root" && -d "$root" ]] || continue
+  if [[ "$root" = /* ]]; then
+    ABS+=("${root#/}")
+  else
+    REL+=("$root")
+  fi
+done
 
-if [[ ${#INCLUDES[@]} -eq 0 ]]; then
-  echo "[backup-ba-uploads] no public/uploads or private directory found under $APP_DIR" >&2
+if [[ ${#REL[@]} -eq 0 && ${#ABS[@]} -eq 0 ]]; then
+  echo "[backup-ba-uploads] no upload/artifact directories found" >&2
   exit 1
 fi
 
-echo "[backup-ba-uploads] archiving ${INCLUDES[*]} -> $FILE"
-tar -czf "$FILE" -C "$APP_DIR" "${INCLUDES[@]}"
+echo "[backup-ba-uploads] archiving -> $FILE"
+tar -czf "$TMP" -C "$APP_DIR" "${REL[@]}" -C / "${ABS[@]}"
+tar -tzf "$TMP" >/dev/null
+mv "$TMP" "$FILE"
 
 sha256sum "$FILE" > "$FILE.sha256"
+sha256sum -c "$FILE.sha256" >/dev/null
 chmod 600 "$FILE" "$FILE.sha256"
 
 if [[ -n "$OFFSITE_TARGET" ]]; then
   if command -v rsync >/dev/null 2>&1; then
     echo "[backup-ba-uploads] offsite -> $OFFSITE_TARGET"
-    rsync -a "$FILE" "$FILE.sha256" "${OFFSITE_TARGET%/}/"
+    if ! rsync -a "$FILE" "$FILE.sha256" "${OFFSITE_TARGET%/}/"; then
+      echo "ERROR: offsite copy failed; keeping local backup and old backups" >&2
+      exit 1
+    fi
   else
-    echo "WARN: rsync not found; offsite copy skipped" >&2
+    echo "ERROR: OFFSITE_TARGET configured but rsync not found" >&2
+    exit 1
   fi
 fi
 

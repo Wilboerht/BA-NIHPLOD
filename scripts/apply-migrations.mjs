@@ -52,6 +52,8 @@ try {
 }
 
 const dryRun = process.argv.includes('--dry-run');
+const baseline = process.argv.includes('--baseline');
+const allowChecksumDrift = process.argv.includes('--allow-checksum-drift');
 const markApplied = process.argv
   .filter((a) => a.startsWith('--mark-applied='))
   .map((a) => a.split('=').slice(1).join('='));
@@ -101,6 +103,10 @@ try {
     console.error('❌ --dry-run 不能与 --mark-applied 同时使用');
     process.exit(1);
   }
+  if (baseline && (dryRun || markApplied.length > 0)) {
+    console.error('❌ --baseline 不能与 --dry-run/--mark-applied 同时使用');
+    process.exit(1);
+  }
 
   // 防止多个进程同时执行迁移（会话级 advisory lock）
   await sql`SELECT pg_advisory_lock(hashtext('ba-schema-migrations'))`;
@@ -135,6 +141,38 @@ try {
     : [];
   const hasChecksumColumn = checksumColumnRows.length > 0;
 
+  if (baseline) {
+    const schemaPath = path.join(dbDir, 'schema.sql');
+    if (!fs.existsSync(schemaPath)) {
+      console.error('❌ 找不到 db/schema.sql');
+      process.exit(1);
+    }
+    const core = await sql`
+      SELECT
+        to_regclass('public.profiles') AS profiles,
+        to_regclass('public.certificates') AS certificates,
+        to_regclass('public.complaints') AS complaints,
+        to_regclass('public.audit_logs') AS audit_logs
+    `;
+    const row = core[0] || {};
+    const missing = ['profiles', 'certificates', 'complaints', 'audit_logs'].filter(
+      (name) => !row[name]
+    );
+    if (missing.length > 0) {
+      console.error(`❌ 数据库缺少核心表，不能登记基线：${missing.join(', ')}`);
+      process.exit(1);
+    }
+    const checksum = fileChecksum('schema.sql');
+    await sql`
+      INSERT INTO schema_migrations (filename, checksum)
+      VALUES ('schema.sql', ${checksum})
+      ON CONFLICT (filename) DO UPDATE SET checksum = EXCLUDED.checksum
+    `;
+    console.log(`📌 已登记 schema.sql 基线（${checksum.slice(0, 12)}…）`);
+    await sql.end();
+    process.exit(0);
+  }
+
   const appliedRows = hasLedger
     ? hasChecksumColumn
       ? await sql`SELECT filename, checksum FROM schema_migrations`
@@ -151,7 +189,14 @@ try {
     if (!files.includes(row.filename)) continue;
     const current = fileChecksum(row.filename);
     if (row.checksum && row.checksum !== current) {
-      console.warn(`⚠️  迁移文件在应用后被修改：${row.filename}（不会自动重跑）`);
+      if (!allowChecksumDrift) {
+        console.error(
+          `❌ 迁移文件 checksum 不一致：${row.filename}。` +
+            '若确认是仅格式变更，可显式加 --allow-checksum-drift 放行。'
+        );
+        process.exit(1);
+      }
+      console.warn(`⚠️  已允许 checksum 漂移：${row.filename}`);
     }
     if (!dryRun && hasChecksumColumn && !row.checksum) {
       await sql`
@@ -203,9 +248,13 @@ try {
     const content = fs.readFileSync(path.join(dbDir, f), 'utf8');
     const checksum = fileChecksum(f);
     const hasExplicitTx = /(^|\n)\s*(BEGIN|START\s+TRANSACTION)\s*;/i.test(content);
+    const hasConcurrent = /CONCURRENTLY/i.test(content);
     process.stdout.write(`▶ 执行 ${f} ... `);
     try {
-      if (hasExplicitTx) {
+      if (hasExplicitTx && hasConcurrent) {
+        console.warn(
+          `\n⚠️  ${f} 含 CONCURRENTLY，无法与 ledger 同事务；执行后将单独登记 ledger`
+        );
         await sql.unsafe(content);
         await sql`
           INSERT INTO schema_migrations (filename, checksum)
@@ -213,9 +262,14 @@ try {
           ON CONFLICT (filename) DO UPDATE SET checksum = EXCLUDED.checksum
         `;
       } else {
-        // 迁移与 ledger 记录同事务，避免出现「已执行但未登记」
+        // 迁移与 ledger 记录同事务；剥离文件自带的顶层 BEGIN/COMMIT。
+        const normalized = hasExplicitTx
+          ? content
+              .replace(/^\s*(BEGIN|START\s+TRANSACTION)\s*;\s*$/gim, '')
+              .replace(/^\s*COMMIT\s*;\s*$/gim, '')
+          : content;
         await sql.begin(async (tx) => {
-          await tx.unsafe(content);
+          await tx.unsafe(normalized);
           await tx`
             INSERT INTO schema_migrations (filename, checksum)
             VALUES (${f}, ${checksum})

@@ -6,12 +6,16 @@ const USAGE_CACHE_TTL_MS = 30_000;
 
 let cachedUsage: { value: number; expiresAt: number } | null = null;
 
-function getPrivateRoot(): string {
-  const configured = process.env.PRIVATE_UPLOAD_ROOT;
-  if (configured) {
-    return path.resolve(/* turbopackIgnore: true */ configured);
-  }
-  return path.join(process.cwd(), 'private', 'uploads');
+function getPrivateRoots(): string[] {
+  const roots = [
+    process.env.PRIVATE_UPLOAD_ROOT
+      ? path.resolve(/* turbopackIgnore: true */ process.env.PRIVATE_UPLOAD_ROOT)
+      : path.join(process.cwd(), 'private', 'uploads'),
+    process.env.CERTIFICATE_ARTIFACT_ROOT
+      ? path.resolve(/* turbopackIgnore: true */ process.env.CERTIFICATE_ARTIFACT_ROOT)
+      : path.join(process.cwd(), 'private', 'certificates'),
+  ];
+  return [...new Set(roots)];
 }
 
 export function getMaxPrivateUploadBytes(): number {
@@ -48,7 +52,10 @@ export async function getPrivateStorageBytes(): Promise<number> {
   if (cachedUsage && cachedUsage.expiresAt > Date.now()) {
     return cachedUsage.value;
   }
-  const value = await directorySize(getPrivateRoot());
+  let value = 0;
+  for (const root of getPrivateRoots()) {
+    value += await directorySize(root);
+  }
   cachedUsage = { value, expiresAt: Date.now() + USAGE_CACHE_TTL_MS };
   return value;
 }

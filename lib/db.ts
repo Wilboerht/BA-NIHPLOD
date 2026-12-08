@@ -265,7 +265,8 @@ export async function getAllComplaints(
   page?: number,
   pageSize?: number,
   status?: string,
-  search?: string
+  search?: string,
+  includeSensitive = false
 ): Promise<{ data: SqlRow[]; total: number; error: Error | null }> {
   try {
     const limit = Math.min(pageSize && pageSize > 0 ? pageSize : 50, 200);
@@ -276,7 +277,9 @@ export async function getAllComplaints(
       : sql``;
     const likePattern = search?.trim() ? buildContainsPattern(search.trim()) : null;
     const searchCondition = likePattern
-      ? sql` AND (channel ILIKE ${likePattern} OR description ILIKE ${likePattern} OR contact_info ILIKE ${likePattern} OR id::text ILIKE ${likePattern})`
+      ? includeSensitive
+        ? sql` AND (channel ILIKE ${likePattern} OR description ILIKE ${likePattern} OR contact_info ILIKE ${likePattern} OR id::text ILIKE ${likePattern})`
+        : sql` AND (channel ILIKE ${likePattern} OR id::text ILIKE ${likePattern})`
       : sql``;
     const whereClause = sql`WHERE deleted_at IS NULL ${statusCondition} ${searchCondition}`;
 
@@ -493,20 +496,35 @@ export async function getAuditLogs(
 /**
  * 获取投诉审核日志
  */
-export async function getComplaintAuditLogs(complaintId: string): Promise<{ data: SqlRow[]; error: Error | null }> {
+export async function getComplaintAuditLogs(
+  complaintId: string,
+  includeSensitive = false
+): Promise<{ data: SqlRow[]; error: Error | null }> {
   try {
-    const result = await sql`
-      SELECT a.*, p.full_name as actor_name_current, p.username as actor_username_current
-      FROM audit_logs a
-      LEFT JOIN profiles p ON a.actor_id = p.id
-      WHERE a.complaint_id = ${complaintId}
-      ORDER BY a.created_at DESC
-    `;
-    const data = (result || []).map((row: SqlRow) => ({
-      ...row,
-      before: parseJsonField(row['before']),
-      after: parseJsonField(row['after']),
-    }));
+    const result = includeSensitive
+      ? await sql`
+          SELECT a.*, p.full_name as actor_name_current, p.username as actor_username_current
+          FROM audit_logs a
+          LEFT JOIN profiles p ON a.actor_id = p.id
+          WHERE a.complaint_id = ${complaintId}
+          ORDER BY a.created_at DESC
+        `
+      : await sql`
+          SELECT a.id, a.action, a.comment, a.actor_name, a.actor_role,
+                 a.actor_id, a.created_at
+          FROM audit_logs a
+          WHERE a.complaint_id = ${complaintId}
+          ORDER BY a.created_at DESC
+        `;
+    const data = (result || []).map((row: SqlRow) =>
+      includeSensitive
+        ? {
+            ...row,
+            before: parseJsonField(row['before']),
+            after: parseJsonField(row['after']),
+          }
+        : row
+    );
     return { data, error: null };
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : '查询审计日志失败';

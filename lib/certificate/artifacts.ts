@@ -2,6 +2,7 @@ import crypto from "crypto";
 import fs from "fs/promises";
 import path from "path";
 import { PDFDocument } from "pdf-lib";
+import { withPrivateStorageReservation } from "@/lib/storage-quota";
 import {
   CERTIFICATE_TEMPLATE_VERSION,
   renderCertificatePng,
@@ -105,6 +106,7 @@ export async function renderAndStoreArtifact(
 ): Promise<StoredCertificateArtifact> {
   const png = await renderCertificatePng(input);
   const buffer = format === "png" ? png.buffer : await buildPdf(png.buffer);
+  return withPrivateStorageReservation(buffer.byteLength, async () => {
   const storageKey = certificateArtifactStorageKey(
     certificateId,
     input.variant,
@@ -132,6 +134,7 @@ export async function renderAndStoreArtifact(
     templateSha256: png.templateSha256,
     sealSha256: png.sealSha256,
   };
+  });
 }
 
 export async function readArtifact(storageKey: string): Promise<Buffer> {

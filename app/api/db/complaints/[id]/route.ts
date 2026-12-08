@@ -43,6 +43,8 @@ export async function GET(
     }
     const complaint = { ...rows[0] };
     if (!canReadSensitiveComplaints(user)) {
+      complaint.description = null;
+      complaint.review_note = null;
       complaint.contact_info = null;
       complaint.evidence_image_url = null;
       complaint.evidence_image_urls = [];
