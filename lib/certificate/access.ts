@@ -57,3 +57,23 @@ export function isCertificatePermission(
 ): value is CertificatePermission {
   return CERTIFICATE_PERMISSION_SET.has(value);
 }
+
+export function maskBaPhone(value: unknown): string | null {
+  if (typeof value !== "string" || !value) return null;
+  if (/^1[3-9]\d{9}$/.test(value)) {
+    return `${value.slice(0, 3)}****${value.slice(-4)}`;
+  }
+  return "****";
+}
+
+export function redactDealerPhone<T>(row: T, canReadSensitive: boolean): T {
+  if (canReadSensitive || !row || typeof row !== "object") return row;
+  const record = row as Record<string, unknown>;
+  const dealers = record.dealers;
+  if (!dealers || typeof dealers !== "object") return row;
+  const dealerRecord = dealers as Record<string, unknown>;
+  return {
+    ...record,
+    dealers: { ...dealerRecord, phone: maskBaPhone(dealerRecord.phone) },
+  } as T;
+}

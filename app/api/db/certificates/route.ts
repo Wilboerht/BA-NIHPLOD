@@ -4,6 +4,7 @@ import { requireAdmin } from '@/lib/auth';
 import {
   CERTIFICATE_PERMISSIONS,
   hasCertificatePermission,
+  redactDealerPhone,
 } from '@/lib/certificate/access';
 
 export async function GET(request: NextRequest) {
@@ -52,7 +53,14 @@ export async function GET(request: NextRequest) {
       total = result.total;
     }
 
-    return NextResponse.json({ data, total });
+    const canReadSensitive = hasCertificatePermission(
+      user!,
+      CERTIFICATE_PERMISSIONS.sensitive,
+    );
+    return NextResponse.json({
+      data: data.map((row) => redactDealerPhone(row, canReadSensitive)),
+      total,
+    });
   } catch (err) {
     console.error('[API] Get all certificates error:', err);
     return NextResponse.json(

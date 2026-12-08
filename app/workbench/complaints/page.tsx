@@ -52,7 +52,8 @@ export default function ComplaintsPage() {
   const { toast, confirm } = useToast();
   const user = useWorkbenchUser();
   const canWrite = canWriteComplaints(user);
-  const canDelete = canDeleteComplaints(user);
+  const canDelete =
+    canDeleteComplaints(user) && user.auth_source !== "sso" && user.role === "SUPER_ADMIN";
   const [complaints, setComplaints] = useState<Complaint[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);

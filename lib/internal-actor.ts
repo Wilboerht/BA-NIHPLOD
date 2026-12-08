@@ -1,4 +1,43 @@
 import { sql } from "@/lib/db";
+import { normalizeBaPermissions } from "@/lib/certificate/access";
+
+const CAPABILITY_BY_PERMISSION: Record<string, string> = {
+  "ba:access": "ba.access",
+  "ba:admin": "ba.admin",
+  "ba:complaints:read": "ba.complaints.read",
+  "ba:complaints:write": "ba.complaints.write",
+  "ba:complaints:delete": "ba.complaints.delete",
+  "ba:complaints:sensitive:read": "ba.complaints.sensitive",
+  "ba:certificates:read": "ba.certificates.read",
+  "ba:certificates:download": "ba.certificates.download",
+  "ba:certificates:submit": "ba.certificates.submit",
+  "ba:certificates:issue": "ba.certificates.issue",
+  "ba:certificates:update": "ba.certificates.update",
+  "ba:certificates:revoke": "ba.certificates.revoke",
+  "ba:certificates:delete": "ba.certificates.delete",
+  "ba:certificates:sensitive:read": "ba.certificates.sensitive",
+};
+
+const ALL_BA_CAPABILITIES = Object.values(CAPABILITY_BY_PERMISSION);
+
+function capabilitiesFromPermissions(permissions: string[]): Set<string> {
+  const capabilities = new Set<string>();
+  for (const permission of permissions) {
+    const capability = CAPABILITY_BY_PERMISSION[permission];
+    if (capability) capabilities.add(capability);
+  }
+  if (capabilities.has("ba.certificates.download")) {
+    capabilities.add("ba.certificates.read");
+  }
+  if (capabilities.has("ba.admin")) {
+    capabilities.add("ba.access");
+    capabilities.add("ba.complaints.read");
+    capabilities.add("ba.complaints.write");
+    capabilities.add("ba.complaints.delete");
+    capabilities.add("ba.complaints.sensitive");
+  }
+  return capabilities;
+}
 
 export interface InternalActorInput {
   externalAdminId: string;
@@ -73,10 +112,6 @@ export function readInternalActorFromRequest(
   }
 }
 
-function isSuperAdminActorRole(role: string | null | undefined): boolean {
-  return (role || "").trim().toLowerCase() === "super_admin";
-}
-
 export async function resolveInternalActor(
   input: InternalActorInput | null,
   requiredCapability?: string,
@@ -84,16 +119,9 @@ export async function resolveInternalActor(
   if (!input) {
     throw new InternalActorError("ACTOR_REQUIRED", "缺少内部操作人身份", 401);
   }
-  if (
-    requiredCapability &&
-    !(input.capabilities ?? []).includes(requiredCapability)
-  ) {
-    throw new InternalActorError("FORBIDDEN", "操作人缺少所需证书权限");
-  }
-
   let profile = (
     await sql`
-      SELECT id, role, is_banned, deleted_at, email, full_name
+      SELECT id, role, is_banned, deleted_at, email, full_name, external_permissions
       FROM profiles
       WHERE external_admin_id = ${input.externalAdminId}
       LIMIT 1
@@ -105,13 +133,12 @@ export async function resolveInternalActor(
       INSERT INTO profiles (
         username, full_name, email, role, is_first_login, is_banned,
         auth_source, external_admin_id, external_role, external_token_version,
-        last_synced_at, created_at, updated_at
+        external_permissions, last_synced_at, created_at, updated_at
       ) VALUES (
         NULL, ${input.name ?? null}, ${input.email ?? null},
-        ${isSuperAdminActorRole(input.baRole) ? "SUPER_ADMIN" : "AUDITOR"},
-        FALSE, FALSE,
+        'AUDITOR', FALSE, FALSE,
         'sso', ${input.externalAdminId}, ${input.baRole ?? null}, NULL,
-        NOW(), NOW(), NOW()
+        ARRAY[]::text[], NOW(), NOW(), NOW()
       )
       ON CONFLICT (external_admin_id) DO NOTHING
     `;
@@ -132,13 +159,24 @@ export async function resolveInternalActor(
     throw new InternalActorError("ACTOR_BANNED", "BA 操作人已被禁用");
   }
 
+  const role = profile.role === "SUPER_ADMIN" ? "SUPER_ADMIN" : "AUDITOR";
+  const permissions = normalizeBaPermissions(profile.external_permissions);
+  const capabilities =
+    role === "SUPER_ADMIN"
+      ? new Set(ALL_BA_CAPABILITIES)
+      : capabilitiesFromPermissions(permissions);
+
+  if (requiredCapability && !capabilities.has(requiredCapability)) {
+    throw new InternalActorError("FORBIDDEN", "操作人缺少所需证书权限");
+  }
+
   return {
     profileId: String(profile.id),
     externalAdminId: input.externalAdminId,
     email: profile.email ? String(profile.email) : (input.email ?? null),
     name: profile.full_name ? String(profile.full_name) : (input.name ?? null),
-    role: isSuperAdminActorRole(input.baRole) ? "SUPER_ADMIN" : "AUDITOR",
+    role,
     source: "main",
-    capabilities: new Set(input.capabilities ?? []),
+    capabilities,
   };
 }

@@ -206,8 +206,20 @@ export async function DELETE(
       return response;
     }
 
-    if (!user || !canDeleteComplaints(user)) {
-      return NextResponse.json({ error: '无权限删除举报' }, { status: 403 });
+    if (!user) {
+      return NextResponse.json({ error: '未登录' }, { status: 401 });
+    }
+    if (user.auth_source === 'sso') {
+      return NextResponse.json(
+        { error: 'SSO 管理员请通过主站删除举报（主站会强制 TOTP step-up）' },
+        { status: 403 },
+      );
+    }
+    if (user.role !== 'SUPER_ADMIN' || !canDeleteComplaints(user)) {
+      return NextResponse.json(
+        { error: '仅本地 break-glass 超级管理员可直接删除举报' },
+        { status: 403 },
+      );
     }
 
     await sql.begin(async (tx) => {

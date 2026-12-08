@@ -4,6 +4,7 @@ import { requireAdmin } from '@/lib/auth';
 import {
   CERTIFICATE_PERMISSIONS,
   hasCertificatePermission,
+  redactDealerPhone,
 } from '@/lib/certificate/access';
 
 export async function GET(req: Request) {
@@ -40,7 +41,13 @@ export async function GET(req: Request) {
       );
     }
 
-    return NextResponse.json({ data: data || [] });
+    const canReadSensitive = hasCertificatePermission(
+      user!,
+      CERTIFICATE_PERMISSIONS.sensitive,
+    );
+    return NextResponse.json({
+      data: (data || []).map((row) => redactDealerPhone(row, canReadSensitive)),
+    });
   } catch (err: unknown) {
     console.error('[API] Get pending certificates error:', err);
     return NextResponse.json(

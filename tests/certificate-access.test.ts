@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import {
   CERTIFICATE_PERMISSIONS,
   hasCertificatePermission,
+  maskBaPhone,
   normalizeBaPermissions,
+  redactDealerPhone,
 } from "../lib/certificate/access.ts";
 
 test("certificate permissions are normalized and filtered", () => {
@@ -63,4 +65,17 @@ test("local break-glass super admin retains emergency certificate access", () =>
     ),
     false,
   );
+});
+
+test("dealer phone is masked unless sensitive permission is present", () => {
+  assert.equal(maskBaPhone("13800138000"), "138****8000");
+  assert.equal(maskBaPhone(""), null);
+
+  const row = { id: "c1", dealers: { company_name: "ACME", phone: "13800138000" } };
+  const masked = redactDealerPhone(row, false) as typeof row;
+  assert.equal(masked.dealers.phone, "138****8000");
+  assert.equal(masked.dealers.company_name, "ACME");
+
+  const full = redactDealerPhone(row, true) as typeof row;
+  assert.equal(full.dealers.phone, "13800138000");
 });

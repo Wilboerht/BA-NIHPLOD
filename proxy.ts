@@ -14,11 +14,14 @@ const PROTECTED_PATHS = [
   '/api/auth/me',
 ];
 
-// 仅超级管理员可访问的路径前缀
-const SUPER_ADMIN_PATHS = [
-  '/workbench/audit-logs',
-  '/api/admin',
-];
+// 仅超级管理员可访问的路径前缀；审计员仍可发起 step-up ticket
+function isSuperAdminOnlyPath(pathname: string): boolean {
+  if (pathname.startsWith('/workbench/audit-logs')) return true;
+  if (pathname.startsWith('/api/admin')) {
+    return pathname !== '/api/admin/auth/step-up/start';
+  }
+  return false;
+}
 
 // 公开路径（精确匹配；仅 SSO 前缀允许子路径）
 function isPublicPath(pathname: string): boolean {
@@ -155,7 +158,7 @@ export async function proxy(request: NextRequest) {
     }
   }
 
-  if (SUPER_ADMIN_PATHS.some((path) => pathname.startsWith(path))) {
+  if (isSuperAdminOnlyPath(pathname)) {
     if (payload.role !== 'SUPER_ADMIN') {
       if (isApi) {
         return NextResponse.json({ error: '无权限执行此操作，仅超级管理员可操作' }, { status: 403 });
