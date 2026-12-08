@@ -11,7 +11,7 @@ module.exports = {
       name: "ba-nihplod-app",
       cwd: __dirname,
       script: "node_modules/next/dist/bin/next",
-      args: "start -p 3001",
+      args: "start -p 3001 -H 127.0.0.1",
       interpreter: process.env.BA_NODE_BIN || "/usr/local/bin/node",
       env: {
         NODE_ENV: "production",
