@@ -7,7 +7,6 @@
 - **前端/服务端**：Next.js 16（App Router，`proxy.ts` 作为请求前置校验）+ Tailwind CSS 4
 - **数据库**：PostgreSQL（运行时使用 `postgres` 原生驱动，`prisma` 仅用于 schema 工具链）
 - **文件存储**：本地 `public/uploads`（证书印章）与 `private/uploads`（投诉证据，管理员鉴权后访问），仅适用于常驻磁盘的部署形态
-- **邮件**：Resend（未配置时降级为日志输出）
 
 ---
 

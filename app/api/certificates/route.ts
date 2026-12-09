@@ -1,10 +1,9 @@
-import { NextResponse, after } from 'next/server';
+import { NextResponse } from 'next/server';
 import { sql, checkActionRateLimit } from '@/lib/db';
 import { requireAdmin, type AuthUser } from '@/lib/auth';
-import { sendPendingCertNotification } from '@/lib/mail';
 import { apiError, readJsonBody } from '@/lib/api-utils';
 import { actorFromUser, writeAudit } from '@/lib/audit';
-import { getTodayISO, isRecord, isUuid, isValidEmail, parseDateOnly } from '@/lib/validation';
+import { getTodayISO, isRecord, isUuid, parseDateOnly } from '@/lib/validation';
 import { consumeAdminStepUpGrant } from '@/lib/admin-step-up';
 import { normalizeBaStepUpMode, isKnownBaStepUpMode } from '@/lib/admin-step-up-policy';
 import { stepUpAuditTarget } from '@/lib/certificate/step-up-actions';
@@ -278,34 +277,6 @@ export async function POST(req: Request) {
     if (action === 'create_pending') {
       if (!draft) throw new ValidationError('缺少提报数据');
       const result = await createCertificate({ actor, draft, issue: false, request: req });
-      after(async () => {
-        try {
-          const admins = await sql`
-            SELECT email, username FROM profiles
-            WHERE role = 'SUPER_ADMIN' AND is_banned = false AND deleted_at IS NULL
-          `;
-          const adminEmails = admins
-            .map((admin) => isValidEmail(admin.email) ? admin.email : admin.username)
-            .filter(isValidEmail);
-          if (adminEmails.length === 0) return;
-          const auditorResult = await sql`
-            SELECT full_name FROM profiles WHERE id = ${adminUser!.id} AND deleted_at IS NULL LIMIT 1
-          `;
-          await sendPendingCertNotification({
-            adminEmails,
-            shopName: draft.shopName,
-            companyName: draft.companyName,
-            phone: draft.phone,
-            scopeText: draft.scopeText,
-            certNumber: result.certNumber,
-            auditorName: String(auditorResult[0]?.full_name || '审核员'),
-            duration: draft.duration || `${draft.startDate} - ${draft.endDate}`,
-            baseUrl: process.env.NEXT_PUBLIC_BASE_URL || 'https://ba.nihplod.cn',
-          });
-        } catch {
-          return;
-        }
-      });
       return NextResponse.json({ success: true, status: 'PENDING', certNumber: result.certNumber });
     }
 
